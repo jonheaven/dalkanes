@@ -525,6 +525,33 @@ Wallets SHOULD:
 - keep each parcel output above the dust limit, like inscription postage;
 - refuse to broadcast when the parcel message is not the output the wallet built, or when a parcel input was dropped while signing.
 
+### 16.5 Marketplace sales *(informative)*
+
+This is a recommended layout for a marketplace sale of a whole coin, not a consensus rule. A market MAY use a version `0x02` message instead, for example to name the buyer output or to keep some other parcel on the seller's coin from following the item.
+
+§16.2 with no parcel message sends every parcel to the first output that is not an `OP_RETURN`. A sale can therefore carry no `0xD1` output, and the buyer's item output is index 0. The usual postage is 0.001 DOGE, the same landing as a Dune sale with no dunestone.
+
+Dogecoin is legacy P2PKH, so `SIGHASH_SINGLE` commits to an index. The seller signs the listed coin at the index the final sale will use. The recommended slot is index 2, the same as a typical Doginal or Dune sale, with hash type `SIGHASH_SINGLE|ANYONECANPAY` (`0x83`):
+
+```
+inputs                             outputs
+0  buyer padding                   0  buyer     the parcel, on 0.001 DOGE
+1  buyer padding                   1  buyer     the pads, merged
+2  seller's listed coin  (0x83)    2  seller    the price, minus any market fee
+3+ buyer payment                   3  market fee, when there is one
+                                   4… buyer     fresh pads, then change
+```
+
+Input 2 and output 2 are the only things the seller's signature covers. A buyer who does not already have two clean padding coins and a payment coin first makes a self-transfer that creates them, then spends those pads as inputs 0 and 1. The buyer signs their own inputs `SIGHASH_ALL`.
+
+A listing is one whole coin. A market SHOULD accept a listing only when:
+
+- the coin is unspent and confirmed, and the indexer has reached its block;
+- the coin is at most 0.1 DOGE (with no message, the coin's DOGE goes to the buyer with the parcel);
+- the coin carries exactly one Dalkane balance, and a print's amount is 1.
+
+A print is listed under its collection (the program id, `clone_of`), and is still found by its own `block:tx`.
+
 ## 17. Fair-launch tokens *(informative)*
 
 A fair-launch token is a contract whose bytecode is the canonical build of a name, a symbol, a cap, and a mint size. The indexer labels it only when rebuilding those parameters produces the same code hash. A file that copies the header and changes the rules does not match.
@@ -649,6 +676,8 @@ A wallet reads holdings with `POST /api/alkanes/outputs`. `GET /api/alkanes/mark
 
 A deploy list, a contract index, and the markets table follow the same split. Show the factory once, the row whose `clone_of` is empty. A print is a contract, and it is not a second deploy: leave it out of that list. Hang the prints on the factory. The count is opcode `103` (storage key `0x10`). Opcode `104` is one print id per index. The collection page is that parent plus those prints. Each print still has its own page, opened from the collection or by searching its `block:tx`, and that page names `clone_of` and the index. A birth stays visible in activity, on the receipt's `born`. Grouping is a presentation of `clone_of`. It does not change which ids exist.
 
+A print is always one unit: a successful pull mints one unit, and the cap of that id is 1 (views `99`–`102`). A Proof, Shibkane, or Doge Orbital collection caps at 420 (§20.1).
+
 The picture is opcode `200` on the print's own id. `POST /api/alkanes/simulate` with `inputs: [200]` returns `return_hex`. Decode those bytes as UTF-8. The document is an SVG. A client SHOULD refuse one that contains `script`, `javascript:`, or `foreignObject`. The same call on a receipt's `born` id is the thumbnail for that birth on a chart point and an activity row. Opcode `202` is the text beside the picture, not a second image.
 
 Opcode `77` on a print, rather than on the inscribed program, does not birth another id. Shibkane (§21) uses this same birth. A call receipt includes `born` set to the new id.
@@ -751,7 +780,7 @@ The live Proof `6475242:19` is the Proof row. These hashes are not in the table.
 
 ## Appendix A. Indexer HTTP API *(informative)*
 
-The reference indexer serves these routes. They are not part of consensus:
+The reference indexer serves these routes. They are not part of consensus. An explorer SHOULD expose contract `class` and a per-collection prints list, as these routes do, so a wallet is not tied to one indexer:
 
 | Route | Purpose |
 | --- | --- |
@@ -769,7 +798,7 @@ The reference indexer serves these routes. They are not part of consensus:
 | `GET /api/alkanes/{block}/{tx}/holders` | Addresses holding the token on their outputs, largest first, with holder count, output count and circulating units. A holder is the address an output pays. For a print collection the holders are the owners of its prints, and circulating is how many prints are held |
 | `GET /api/alkanes/{block}/{tx}/prints` | A collection's prints in birth order, each with its index, id, and the output that holds it when the index knows |
 | `GET /api/alkanes/{block}/{tx}/claimed?sender=` | Whether that P2PKH address, or 20-byte hash, has already pulled. `full` is true at 420 |
-| `GET /api/alkanes/markets` | Recent deploys with kind, label, `class` (`token`, `collection`, `print`, `other`), recent calls, holder count and circulating units, plus name, symbol, cap and minted for canonical builds (§17–§19). `prints=0` omits born prints and keeps filling the page with factories, so a burst of prints cannot hide a collection. `card` and `deployer` are the project card (§22). `clone_of` is the inscribed program when this id is a print, and empty on the factory (§20) |
+| `GET /api/alkanes/markets` | Recent deploys with kind, label, `class` (`token`, `collection`, `print`, `other`), recent calls, holder count and circulating units, plus name, symbol, cap and minted for canonical builds (§17–§19). `class=` keeps only that class. `prints=0` omits born prints and keeps filling the page with factories, so a burst of prints cannot hide a collection. `card` and `deployer` are the project card (§22). `clone_of` is the inscribed program when this id is a print, and empty on the factory (§20) |
 | `POST /api/alkanes/simulate` | Dry run against committed state. Accepts `value`, `fuel`, `incoming` and a sender override. Credits `incoming` to the contract's sheet first, as a real deposit would; for a pull (§20.1), that sheet is the would-be print's, not the program's. Rejects malformed cells rather than dropping them. Returns per-contract `contract_writes` and the `outgoing` parcels a real call would place. Fuel and a pull are specified in the paragraph after this table. |
 | `GET /api/alkanes/pool/build?leg0=&leg1=` | Canonical pool deploy body for a pair (§19) |
 | `GET /api/alkanes/proof/build` | Canonical Proof deploy body (§20) |
