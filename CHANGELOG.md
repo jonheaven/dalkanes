@@ -4,6 +4,9 @@
 
 Clarifications only. No birth rule or stored-key change.
 
+- §16.5 (informative): a recommended marketplace sale layout. No parcel message, so §16.2 puts the item on output 0. The seller signs `SIGHASH_SINGLE|ANYONECANPAY` at index 2. A listing is one confirmed, indexed, unspent coin of at most 0.1 DOGE that carries exactly one Dalkane; a print's amount is 1.
+- Appendix A: `class=` on `GET /api/alkanes/markets` keeps only that class. Explorers should expose `class` and a per-collection prints list.
+- §20 "Showing a print": a print is always one unit, and a Proof, Shibkane, or Doge Orbital collection caps at 420 (already in §20.1 and the programs).
 - §20 "Showing a print": a deploy list, contract index, and markets table show the factory once. Prints (`clone_of` set) hang on that collection and keep their own page. Activity still shows each birth.
 - Appendix A: a wallet must not broadcast a claim or a pull whose dry run, one block past the tip, would not count. A same-block slot refusal (status 7) does not hold the signature. An address that already claimed, or a full supply, does. A second broadcast waits until the first receipt is indexed.
 - §6.2: a §20.1 refusal is decided before the block-budget test. When both would apply, the receipt is the gate refusal and `R` is unchanged. `ok`, `fuel_used`, and `born` already match either order.
