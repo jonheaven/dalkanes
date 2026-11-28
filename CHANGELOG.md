@@ -7,7 +7,9 @@ Clarifications only. No birth rule or stored-key change.
 - §20 "Showing a print": a deploy list, contract index, and markets table show the factory once. Prints (`clone_of` set) hang on that collection and keep their own page. Activity still shows each birth.
 - Appendix A: a wallet must not broadcast a claim or a pull whose dry run, one block past the tip, would not count. A same-block slot refusal (status 7) does not hold the signature. An address that already claimed, or a full supply, does. A second broadcast waits until the first receipt is indexed.
 - §6.2: a §20.1 refusal is decided before the block-budget test. When both would apply, the receipt is the gate refusal and `R` is unchanged. `ok`, `fuel_used`, and `born` already match either order.
-- §6.3: an out-of-fuel trap records `fuel_used` as the grant, not 0. An indexer that stored 0 for those receipts diverges on a consensus field and has to replay those calls.
+- §6.3: an out-of-fuel trap records `fuel_used` as the grant, not 0. An indexer that stored 0 for those receipts diverges on a consensus field and has to replay those calls. The receipt file through block 6,475,565 has no such trap.
+- §24: the Doge Orbital row is only `119e9ce9…` (18,229 bytes). `aeafccfe…` was replaced. A print is one unit. A Proof, Shibkane, or Doge Orbital collection caps at 420.
+- Appendix A: `class`, `prints=0`, `/prints`, and `/claimed`. A collection's holders are the owners of its prints.
 
 - README status line now says v0.4.3 (it still said v0.4.1).
 - §20.1 writes the per-block lock test as `height < 6,475,700` / `height >= 6,475,700`, so the 6,475,700 boundary cannot be read as exclusive of that height.
