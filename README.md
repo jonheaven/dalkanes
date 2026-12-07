@@ -12,7 +12,7 @@ Dalkanes (written Ðalkanes in some UIs) is a Dogecoin metaprotocol. Contracts a
 | Deploy | Doginals inscription carrying WASM (raw, gzip, or `\0ALK\x01` framed) |
 | Contract id | `block:tx` of the deploy transaction |
 | Execution | Deterministic interpreter with fuel metering (reference: `wasmi` 1.1.0 (pinned)) |
-| License | [MIT](LICENSE) |
+| License | [CC0 1.0](LICENSE) (public domain) |
 
 ## Prior art and credit
 
