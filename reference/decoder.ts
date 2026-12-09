@@ -2,7 +2,7 @@
  * Dalkanes reference encoder and decoder for `0xD1` messages (spec v0.4, sections 5 and 16).
  *
  * Dependency-free TypeScript that runs in browsers and Node 18+.
- * Ported from the Dig wallet, dogexplorer and dogex (`src/alkanes/wire.rs`, `parcel.rs`).
+ * Ported from the Wow wallet, dogexplorer and dogex (`src/alkanes/wire.rs`, `parcel.rs`).
  * It follows the reference indexer's wire rules strictly: the version byte is required,
  * and a transaction carries at most one `0xD1` message. Two `0xD1` outputs, or one that
  * does not decode, make the transaction ambiguous (see `classifyMessage`).
