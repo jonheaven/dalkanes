@@ -200,17 +200,26 @@ export function attachedValue(outputs: Array<{ value: bigint; script: Uint8Array
 
 /**
  * Section 5.1: an `OP_RETURN` output whose first data push is the single byte `D1` or begins
- * with `D1`. A first push that runs past the end of the script still counts.
+ * with `D1`. A first push that runs past the end of the script still counts. `OP_PUSHDATA1` and
+ * `OP_PUSHDATA2` push the length they declare, so a declared length of 0 is an empty first push
+ * and never a `0xD1` output (`6a 4c 00 d1`).
  */
 export function isD1Carrier(script: Uint8Array): boolean {
   if (script[0] !== 0x6a || script.length < 2) return false;
   const op = script[1]!;
   let at: number;
-  if (op >= 1 && op <= 75) at = 2;
-  else if (op === 0x4c) at = 3;
-  else if (op === 0x4d) at = 4;
-  else return false;
-  return script[at] === MAGIC;
+  let declared: number;
+  if (op >= 1 && op <= 75) {
+    at = 2;
+    declared = op;
+  } else if (op === 0x4c && script.length >= 3) {
+    at = 3;
+    declared = script[2]!;
+  } else if (op === 0x4d && script.length >= 4) {
+    at = 4;
+    declared = script[2]! | (script[3]! << 8);
+  } else return false;
+  return declared >= 1 && script[at] === MAGIC;
 }
 
 export type Message =

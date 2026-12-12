@@ -1,0 +1,161 @@
+{
+ "protocol": "dalkanes",
+ "spec_version": "0.4.4",
+ "source": "dogex src/alkanes/profile_vectors.rs (each case runs once with profile 1 and once with profile 2 forced on) and src/alkanes/profile.rs tests",
+ "notes": "Execution profile 2 (spec §25). Execution cases run the module `wat` as the top-level contract 1:0 at height 50 with no calldata; `contracts` are other ids reachable through call/staticcall. `profile1` / `profile2` give the outcome under each profile. `fuel_delta` = fuel_used(profile 2) - fuel_used(profile 1) - the code fee (1 fuel per code byte, §25.2) of every frame listed in `code_fee_frames` (`self` or a contract id, once per frame that was instantiated). `fuel_used_is_code_fee` means fuel_used equals the code fee of `self` alone. A profile marked `not_run` is not executed by the tests: its result depends on the host (a 4 GiB allocation). block_fuel: grants under §6.2 (profile 1) and §25.4 (profile 2) for calls in tx order. deploy: §4.2 decoding (profile 1) against §25.5 (profile 2); candidate is whether §4.1 / §25.5 looks at the body at all, deploy whether it yields code.",
+ "constants": {
+  "P2_MAX_MEMORY_BYTES": 33554432,
+  "P2_MAX_TABLE_ELEMENTS": 65536,
+  "P2_MAX_MEMORIES": 1,
+  "P2_MAX_TABLES": 1,
+  "P2_MAX_INSTANCES": 1,
+  "P2_CODE_FUEL_PER_BYTE": 1,
+  "P2_RETURN_DATA_FUEL_PER_BYTE": 1,
+  "P2_LOG_FUEL_BASE": 100,
+  "P2_LOG_FUEL_PER_BYTE": 1,
+  "P2_MAX_LOGS_PER_CALL": 64,
+  "P2_MIN_MESSAGE_FUEL": 100000,
+  "MAX_RECURSION_DEPTH": 1000,
+  "MAX_STACK_HEIGHT": 1000000
+ },
+ "execution": [
+  {
+   "name": "memory_over_cap_fails_instantiation",
+   "wat": "(module (memory (export \"memory\") 513) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": false, "error_prefix": "instantiate", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "memory_at_cap_instantiates",
+   "wat": "(module (memory (export \"memory\") 512) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": true, "code_fee_frames": ["self"], "fuel_delta": 0 }
+  },
+  {
+   "name": "memory_4gib_fails_instantiation",
+   "wat": "(module (memory (export \"memory\") 65536) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "not_run": "allocates 4 GiB at instantiation; ok or not depends on the host (audit A1)" },
+   "profile2": { "ok": false, "error_prefix": "instantiate", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "memory_grow_past_cap_returns_minus_one",
+   "wat": "(module (import \"env\" \"return_data\" (func $ret (param i32 i32))) (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.store (i32.const 0) (memory.grow (i32.const 512))) (call $ret (i32.const 0) (i32.const 4)) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true, "return_hex": "01000000" },
+   "profile2": { "ok": true, "return_hex": "ffffffff", "code_fee_frames": ["self"], "fuel_delta": -524284, "note": "profile 1 pays wasmi's growth fee (33,554,432 bytes / 64 = 524,288) for the pages it got; profile 2 is refused before the fee, and pays 4 for return_data" }
+  },
+  {
+   "name": "memory64_module_rejected",
+   "wat": "(module (memory (export \"memory\") i64 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": false, "error_prefix": "module", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "second_memory_rejected",
+   "wat": "(module (memory (export \"memory\") 1) (memory 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": false, "error_prefix": "module", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "float_instruction_rejected",
+   "wat": "(module (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (drop (f32.add (f32.const 1) (f32.const 2))) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": false, "error_prefix": "module", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "table_over_cap_fails_instantiation",
+   "wat": "(module (memory (export \"memory\") 1) (table 65537 funcref) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true },
+   "profile2": { "ok": false, "error_prefix": "instantiate", "fuel_used_is_code_fee": true }
+  },
+  {
+   "name": "deep_recursion_traps",
+   "wat": "(module (memory (export \"memory\") 1) (func $f (call $f)) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (call $f) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": false, "error_prefix": "trap" },
+   "profile2": { "ok": false, "error_prefix": "trap", "code_fee_frames": ["self"], "fuel_delta": 0 }
+  },
+  {
+   "name": "return_data_costs_per_byte",
+   "wat": "(module (import \"env\" \"return_data\" (func $ret (param i32 i32))) (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (call $ret (i32.const 0) (i32.const 20000)) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true, "return_len": 16384 },
+   "profile2": { "ok": true, "return_len": 16384, "code_fee_frames": ["self"], "fuel_delta": 16384 }
+  },
+  {
+   "name": "log_costs_and_is_capped",
+   "wat": "(module (import \"env\" \"log\" (func $log (param i32 i32))) (memory (export \"memory\") 1) (data (i32.const 0) \"0123456789\") (func (export \"__dalk_execute\") (param i32 i32) (result i32) (local $i i32) (loop $l (call $log (i32.const 0) (i32.const 10)) (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l (i32.lt_u (local.get $i) (i32.const 100)))) (i32.const 0)))",
+   "fuel": 1000000,
+   "profile1": { "ok": true, "logs_len": 100 },
+   "profile2": { "ok": true, "logs_len": 64, "code_fee_frames": ["self"], "fuel_delta": 11000 }
+  },
+  {
+   "name": "nested_call_with_zero_fuel_does_not_run",
+   "wat": "(module (import \"env\" \"call\" (func $call (param i64 i64 i32 i32 i32 i32 i64) (result i32))) (import \"env\" \"return_data\" (func $ret (param i32 i32))) (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.store (i32.const 0) (call $call (i64.const 9) (i64.const 2) (i32.const 0) (i32.const 0) (i32.const 100) (i32.const 8) (i64.const 0))) (call $ret (i32.const 0) (i32.const 4)) (i32.const 0)))",
+   "contracts": {
+    "9:2": "(module (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (loop $l (br $l)) (i32.const 0)))"
+   },
+   "fuel": 1000000,
+   "profile1": { "ok": true, "return_hex": "ffffffff", "note": "the child runs with 1 fuel and traps out of fuel; wasmi 1.1.0 traps before taking a charge that does not fit, so the child reports 0 used and the free unit is never billed" },
+   "profile2": { "ok": true, "return_hex": "ffffffff", "code_fee_frames": ["self"], "fuel_delta": 4, "note": "the child is not loaded and the call returns -1 at once; the difference is the 4 bytes of return_data" }
+  },
+  {
+   "name": "nested_frames_pay_their_code_fee",
+   "wat": "(module (import \"env\" \"call\" (func $call (param i64 i64 i32 i32 i32 i32 i64) (result i32))) (import \"env\" \"return_data\" (func $ret (param i32 i32))) (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.store (i32.const 0) (call $call (i64.const 9) (i64.const 2) (i32.const 0) (i32.const 0) (i32.const 100) (i32.const 8) (i64.const 100000))) (call $ret (i32.const 0) (i32.const 4)) (i32.const 0)))",
+   "contracts": {
+    "9:2": "(module (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))"
+   },
+   "fuel": 1000000,
+   "profile1": { "ok": true, "return_hex": "00000000" },
+   "profile2": { "ok": true, "return_hex": "00000000", "code_fee_frames": ["self", "9:2"], "fuel_delta": 4 }
+  },
+  {
+   "name": "code_fee_larger_than_the_grant",
+   "wat": "(module (memory (export \"memory\") 1) (func (export \"__dalk_execute\") (param i32 i32) (result i32) (i32.const 0)))",
+   "fuel": 10,
+   "profile1": { "ok": false, "error_prefix": "trap", "note": "10 fuel does not cover the function's first charge, so the call traps out of fuel (wasmi 1.1.0 leaves the 10 unspent, so fuel_used is 0)" },
+   "profile2": { "ok": false, "error_prefix": "out of fuel", "fuel_used": 10 }
+  }
+ ],
+ "block_fuel": [
+  {
+   "name": "spent_budget_still_grants_the_floor",
+   "budget": "0",
+   "requested_fuel": ["5000000", "30000", "0"],
+   "profile1": { "granted": ["0", "0", "0"] },
+   "profile2": { "granted": ["100000", "30000", "1"] }
+  },
+  {
+   "name": "budget_above_the_floor_is_first_come",
+   "budget": "2000000",
+   "requested_fuel": ["9000000"],
+   "profile1": { "granted": ["2000000"] },
+   "profile2": { "granted": ["2000000"] }
+  },
+  {
+   "name": "budget_below_the_floor",
+   "budget": "50000",
+   "requested_fuel": ["5000000"],
+   "profile1": { "granted": ["50000"] },
+   "profile2": { "granted": ["100000"] }
+  }
+ ],
+ "deploy": [
+  { "name": "raw_wasm", "content_type": "application/wasm", "body_hex": "0061736d01000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": true } },
+  { "name": "gzip_one_member", "content_type": "application/wasm+gzip", "body_hex": "1f8b08000000000002ff63482cce656460600000ce334b1c08000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": true } },
+  { "name": "framed_gzip", "content_type": "application/wasm", "body_hex": "00414c4b011f8b08000000000002ff63482cce656460600000ce334b1c08000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": true } },
+  { "name": "gzip_trailing_byte", "content_type": "application/wasm+gzip", "body_hex": "1f8b08000000000002ff63482cce656460600000ce334b1c0800000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": false } },
+  { "name": "gzip_two_members", "content_type": "application/wasm+gzip", "body_hex": "1f8b08000000000002ff63482cce656460600000ce334b1c080000001f8b08000000000002ff63482cce656460600000ce334b1c08000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": false } },
+  { "name": "framed_gzip_trailing_byte", "content_type": "application/wasm", "body_hex": "00414c4b011f8b08000000000002ff63482cce656460600000ce334b1c0800000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": false } },
+  { "name": "gzip_bad_crc", "content_type": "application/wasm+gzip", "body_hex": "1f8b08000000000002ff63482cce656460600000cf334b1c08000000", "profile1": { "candidate": true, "deploy": false }, "profile2": { "candidate": true, "deploy": false } },
+  { "name": "stray_prefix_before_wasm", "content_type": "application/wasm", "body_hex": "ff0061736d01000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": true, "deploy": false } },
+  { "name": "wasm_magic_inside_a_picture", "content_type": "image/png", "body_hex": "89504e470061736d01000000", "profile1": { "candidate": true, "deploy": true }, "profile2": { "candidate": false, "deploy": false } }
+ ]
+}

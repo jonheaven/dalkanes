@@ -186,6 +186,45 @@
         "76a914000000000000000000000000000000000000000088ac"
       ],
       "kind": "none"
+    },
+    {
+      "name": "empty_pushdata1_is_not_a_d1_output",
+      "source": "spec 0.4.4 §5.1 declared-length rule; dogex src/alkanes/wire.rs test is_d1_carrier_reads_the_declared_length",
+      "outputs": [
+        "6a4c00d1",
+        "76a914000000000000000000000000000000000000000088ac"
+      ],
+      "kind": "none",
+      "note": "OP_PUSHDATA1 declares 0 bytes, so the first push is empty; the D1 after it is not part of any push."
+    },
+    {
+      "name": "empty_pushdata2_is_not_a_d1_output",
+      "source": "spec 0.4.4 §5.1 declared-length rule; dogex src/alkanes/wire.rs test is_d1_carrier_reads_the_declared_length",
+      "outputs": [
+        "6a4d0000d1",
+        "76a914000000000000000000000000000000000000000088ac"
+      ],
+      "kind": "none"
+    },
+    {
+      "name": "empty_pushdata1_beside_a_call",
+      "source": "spec 0.4.4 §5.1 declared-length rule; dogex src/alkanes/wire.rs test is_d1_carrier_reads_the_declared_length",
+      "outputs": [
+        "6a4c00d1",
+        "6a08d1010a02e8070163"
+      ],
+      "kind": "call",
+      "vout": 1,
+      "note": "The first output is not a 0xD1 output, so the call in the second is the only message."
+    },
+    {
+      "name": "pushdata1_running_past_the_end_counts",
+      "source": "spec 0.4.4 §5.1 declared-length rule; dogex src/alkanes/wire.rs test is_d1_carrier_reads_the_declared_length",
+      "outputs": [
+        "6a4c05d1"
+      ],
+      "kind": "ambiguous",
+      "note": "A first push that runs past the end still counts when its bytes begin with D1 (§5.1)."
     }
   ],
   "routing": [

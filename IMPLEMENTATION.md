@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-27 for v0.4.1. The reference is dogex; its implementation source is not yet public. This is still experimental, **not a production-readiness or live-chain-replay claim**.
+Updated 2026-12-11 for v0.4.4. The reference is dogex; its implementation source is not yet public. This is still experimental, **not a production-readiness or live-chain-replay claim**.
 
 Version `0x02` output parcels, `parcel_mint`, and the `dalkanes-utxo-token-v1` template are in the reference. Version `0x01` calls are unchanged. Opening the indexer creates the `alkane_outpoint` column; existing `0x01` receipts do not need a replay.
 
@@ -28,6 +28,9 @@ Proof is a canonical build beside Howl, Ash, Vigil, and the pool. `GET /api/alka
 The reference's targeted Alkanes and activation tests pass on Linux. Positive and negative wire cases are mirrored in [vectors/parser.json](vectors/parser.json) and the explorers' tests; host WAT cases are in [vectors/host-abi/](vectors/host-abi/). The TypeScript helper passes the wire vector checker. None of this replaces independent replay or an audit.
 
 ## Remaining gaps / migration warnings
+
+- **0.4.4 corrections (re-check, not yet scanned).** The reference now accepts only hash types `0x01`/`0x81` for the verified sender (§6.5) and reads the declared length of an `OP_PUSHDATA1/2` first push when classifying `0xD1` outputs (§5.1). Both were reference bugs against the existing text, fixed with no activation height. Either can change a stored result only if mainnet has a call whose input 0 is signed with another `ALL`-based byte, or a transaction with `6a 4c 00 d1…` / `6a 4d 00 00 d1…` beside its call. Nobody has scanned for these yet; scan from 6,466,500 and replay from the first hit, if any.
+- **Profile 2 (§25) is drafted, not scheduled.** dogex has `DALKANES_PROFILE2_HEIGHT = None` and implements §25.1–§25.3 in the runtime and §25.4–§25.5 as helpers (`profile::block_fuel_grant`, `is_deploy_candidate_at`, `inflate_wasm_at`). The block updater still calls the Profile 1 grant and deploy decoding; it must switch to those helpers before a height is set. `vectors/profile2.json` is checked by forcing `H` in tests.
 
 - **Code hashes are constants (v0.4.1).** The reference compares each canonical build's code hash with the constants in §24 instead of rebuilding the WAT at runtime, and its tests check that the rebuilt bytes still equal them. `wat` is pinned to 1.255.0 for the `/build` routes and the parameter builds (fair launch, pool, other Collar and Bone ids), which are still recognised by rebuild. The Doge Orbital build now normalises `doge.svg` to CRLF, so an LF checkout gives the published hash. The hashes equal what the reference already produced, so nothing needs a reindex.
 - **Second indexer (thedoginalsexplorer/indexers), checked 2026-11-27.** Both recognise every canonical contract deployed so far by the same hash. Both recorded the same receipts through block 6,475,327, and the four Proof prints re-run to the same receipts in the reference runtime. Later non-Proof calls in the vectors come from the second indexer and are not yet compared with the reference. Differences:

@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.4.4 (draft, 2026-12-11)
+
+From a review of the runtime and wire code against this text. Two corrections where the reference deviated from the spec (fixed in dogex with no activation height), clarifications of Profile 1, and a draft Profile 2 that is **not scheduled**.
+
+- Header: the version line said 0.4.1 after 0.4.2 and 0.4.3 were released; it now says 0.4.4.
+- §6.5 (correction, reference only): the verified sender needs the hash-type byte to be exactly `0x01` or `0x81`. dogex accepted any byte whose low five bits were 1 (`0x41`, `0x21`, ...). The spec's "base type `SIGHASH_ALL`" wording is now explicit. `sender.json`: four signed cases.
+- §5.1 (correction, reference only): `OP_PUSHDATA1`/`OP_PUSHDATA2` push the length they declare when deciding whether an output is a `0xD1` output, so `6a 4c 00 d1` and `6a 4d 00 00 d1` are not. dogex (and `reference/decoder.ts`) looked at the byte after the length field. `parcel.json`: four cases.
+- §4.2: gzip inflation pinned (first member only, CRC-32 and `ISIZE` checked, header checks, trailing bytes ignored before Profile 2).
+- §6.2: the full wasmi 1.1.0 configuration is listed (proposals, stack limits, lazy translation, no store limits); the reference now sets every option explicitly and tests it. The block-budget starvation attack is documented.
+- §7.6: the unbilled nested fuel unit is documented.
+- §6.3 (text corrected to the pinned interpreter): after an out-of-fuel trap, `fuel_used` is what wasmi 1.1.0 consumed, which can be below the grant and is 0 when the first charge does not fit. The text said remaining fuel is 0. The reference has always reported wasmi's figure; found by `profile2.json` `code_fee_larger_than_the_grant`. Owner to confirm this is the intended reading.
+- §25 (new, draft): Profile 2 at a height `H` to be announced: memory ≤ 32 MiB, table ≤ 65,536, one memory/table/instance; no floats, memory64 or multi-memory; a code fee of 1 fuel per code byte per frame; `return_data` and `log` fuel and a 64-entry log cap; no nested call on 0 fuel; a 100,000 per-message fuel floor; strict deploy decoding. `vectors/profile2.json`.
+- Re-check advice: the §6.5 and §5.1 corrections can change a stored result only for a call signed with an unusual hash type or a transaction with an empty `PUSHDATA1/2` `OP_RETURN` before its `0xD1` output. An indexer built on the old reference should scan for both and re-index from the first one found.
+
+### Also in 0.4.4: clarifications collected after 0.4.3
 
 Clarifications only. No birth rule or stored-key change.
 

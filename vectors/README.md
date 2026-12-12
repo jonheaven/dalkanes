@@ -10,8 +10,11 @@ Every vector here comes from the reference indexer's unit tests, or from the vec
 | [block-fuel.json](block-fuel.json) | Per-block fuel budget: grants, `fuel_used` and the exhausted receipt across a block |
 | [parcel.json](parcel.json) | One message per transaction (§5.1: none, call, parcel, ambiguous), version `0x02` push forms and field limits (§16.1), routing (§16.2: clamping, skipped edicts, no split, pointer as deposit), canonical parcel scripts |
 | [mainnet-receipts.json](mainnet-receipts.json) | Every mainnet call with a receipt through block 6,475,565: ok, fuel used, return data, the status of failures, burns, senders and the parcels placed. Through block 6,475,327 both independent indexers (dogex and thedoginalsexplorer/indexers) record each one. Later cases, including the Proof program's deploy, the four Proof prints (§20.1) and two refused pulls, each say how they were checked |
-| [sender.json](sender.json) | Verified sender (§6.5) from a real mainnet transaction whose pubkey hash contains `0xab` |
+| [sender.json](sender.json) | Verified sender (§6.5) from a real mainnet transaction whose pubkey hash contains `0xab`, plus four signed test transactions: hash types `0x01` and `0x81` give a sender, `0x41` and `0x21` (valid signatures, undefined bits) give none |
 | [canonical-builds.json](canonical-builds.json) | The §24 table as JSON: label, SHA-256 of the wasm, length, and mainnet id. Not an execution vector |
+| [profile2.json](profile2.json) | Profile 2 (§25, not scheduled): WAT cases with the Profile 1 and Profile 2 outcome and the fuel difference (memory and table caps, memory64, multi-memory, floats, recursion, code fee, `return_data` and `log` fuel, log cap, nested call with no fuel), the per-message block-fuel floor, and deploy decoding (prefix scan retired, one gzip member, CRC). Written for spec 0.4.4 and checked by dogex `alkanes::profile_vectors`, which forces `H`; not from mainnet |
+
+`parcel.json` `messages` has the declared-length cases of §5.1 (`6a4c00d1`, `6a4d0000d1`: not `0xD1` outputs), and `profile2.json` and the four signed `sender.json` cases were written for 0.4.4; the rule above about sources applies to the rest.
 
 The schema is in [../schemas/vectors.schema.json](../schemas/vectors.schema.json).
 
