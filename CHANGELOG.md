@@ -1,17 +1,31 @@
 # Changelog
 
+## 0.5.0 (draft, 2026-12-11)
+
+The rules drafted in 0.4.4 as "Profile 2" apply **from activation (block 6,466,500)**. Decided 2026-12-11 while Ðalkanes is early: two indexers (dogex, thedoginalsexplorer/indexers), a few dozen calls, and both replay from 6,466,500. There is no second rule set and no later activation height. §25 is now a short "Changes from 0.4" table; the rules themselves are in the main sections:
+
+- §4.1, §4.2: deploy candidates must *begin with* `\0ALK` / `\0asm` (or match the content type); no scan for a later offset; gzip must be exactly one member with nothing after it.
+- §6.2: wasmi proposals `floats`, `memory64`, `multi-memory` off; store limits (32 MiB memory, 65,536 table elements, one memory, table and instance per frame); a code fee of 1 fuel per code byte for every frame; `MIN_MESSAGE_FUEL` 100,000, so no call is refused for an empty block budget (the `block fuel budget exhausted` receipt is gone).
+- §6.3: `fuel_used` includes the code fee; a module that fails to decode reports the fee. After an out-of-fuel trap `fuel_used` is what wasmi consumed (a looping frame ends 1 short of its grant).
+- §6.6: floating point is not available.
+- §7.2: `return_data` 1 fuel per byte; `log` 100 + 1 per byte, 64 entries per frame.
+- §7.6: a nested call whose grant would be 0 does not run (no free unit).
+- §10, §12, §13, §14, §15, Appendix A updated to match.
+- Vectors, all figures produced by dogex under 0.5: `host-abi/cases.json` (`start_function_out_of_fuel` 100,000 → 99,999), `block-fuel.json` (burners use 4,999,999; the 21st call runs on the floor), `mainnet-receipts.json` (the four Proof prints re-run: 11,219 → 19,947; every other case is marked `"rules": "0.4"` and keeps its recorded figure until the replay), `profile2.json` (0.4 and 0.5 outcome side by side).
+- Replay: both indexers must re-index Ðalkanes from 6,466,500. Receipts and any state derived from fuel figures or from deploys recognised only by the old scan change.
+
 ## 0.4.4 (draft, 2026-12-11)
 
-From a review of the runtime and wire code against this text. Two corrections where the reference deviated from the spec (fixed in dogex with no activation height), clarifications of Profile 1, and a draft Profile 2 that is **not scheduled**.
+From a review of the runtime and wire code against this text. Two corrections where the reference deviated from the spec (fixed in dogex with no activation height), clarifications of the then-current rules, and a draft of the stricter rules (superseded by 0.5.0, which applies them from activation).
 
 - Header: the version line said 0.4.1 after 0.4.2 and 0.4.3 were released; it now says 0.4.4.
 - §6.5 (correction, reference only): the verified sender needs the hash-type byte to be exactly `0x01` or `0x81`. dogex accepted any byte whose low five bits were 1 (`0x41`, `0x21`, ...). The spec's "base type `SIGHASH_ALL`" wording is now explicit. `sender.json`: four signed cases.
 - §5.1 (correction, reference only): `OP_PUSHDATA1`/`OP_PUSHDATA2` push the length they declare when deciding whether an output is a `0xD1` output, so `6a 4c 00 d1` and `6a 4d 00 00 d1` are not. dogex (and `reference/decoder.ts`) looked at the byte after the length field. `parcel.json`: four cases.
-- §4.2: gzip inflation pinned (first member only, CRC-32 and `ISIZE` checked, header checks, trailing bytes ignored before Profile 2).
+- §4.2: gzip inflation pinned (first member only, CRC-32 and `ISIZE` checked, header checks, trailing bytes ignored; 0.5.0 rejects trailing bytes).
 - §6.2: the full wasmi 1.1.0 configuration is listed (proposals, stack limits, lazy translation, no store limits); the reference now sets every option explicitly and tests it. The block-budget starvation attack is documented.
 - §7.6: the unbilled nested fuel unit is documented.
-- §6.3 (text corrected to the pinned interpreter): after an out-of-fuel trap, `fuel_used` is what wasmi 1.1.0 consumed, which can be below the grant and is 0 when the first charge does not fit. The text said remaining fuel is 0. The reference has always reported wasmi's figure; found by `profile2.json` `code_fee_larger_than_the_grant`. Owner to confirm this is the intended reading.
-- §25 (new, draft): Profile 2 at a height `H` to be announced: memory ≤ 32 MiB, table ≤ 65,536, one memory/table/instance; no floats, memory64 or multi-memory; a code fee of 1 fuel per code byte per frame; `return_data` and `log` fuel and a 64-entry log cap; no nested call on 0 fuel; a 100,000 per-message fuel floor; strict deploy decoding. `vectors/profile2.json`.
+- §6.3 (text corrected to the pinned interpreter): after an out-of-fuel trap, `fuel_used` is what wasmi 1.1.0 consumed, which can be below the grant and is 0 when the first charge does not fit. The text said remaining fuel is 0. The reference has always reported wasmi's figure; found by `profile2.json` `code_fee_larger_than_the_grant`. Kept in 0.5.0.
+- §25 (new, draft): stricter rules ("Profile 2"; in 0.5.0 they apply from activation): memory ≤ 32 MiB, table ≤ 65,536, one memory/table/instance; no floats, memory64 or multi-memory; a code fee of 1 fuel per code byte per frame; `return_data` and `log` fuel and a 64-entry log cap; no nested call on 0 fuel; a 100,000 per-message fuel floor; strict deploy decoding. `vectors/profile2.json`.
 - Re-check advice: the §6.5 and §5.1 corrections can change a stored result only for a call signed with an unusual hash type or a transaction with an empty `PUSHDATA1/2` `OP_RETURN` before its `0xD1` output. An indexer built on the old reference should scan for both and re-index from the first one found.
 
 ### Also in 0.4.4: clarifications collected after 0.4.3

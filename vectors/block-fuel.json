@@ -1,16 +1,18 @@
 {
  "protocol": "dalkanes",
- "spec_version": "0.3",
- "source": "dogex src/indexer/updater/alkanes.rs tests block_fuel_budget_default_is_pinned, full_block_budget_runs_twenty_max_fuel_burners, block_fuel_budget_caps_and_exhausts",
- "notes": "Per-block fuel budget (spec §6.2). Every call targets host-abi/burner.wat, which burns exactly the fuel it is granted. Calls are in tx order within one block. `budget` other than 100,000,000 is a test override of the starting balance, used to exercise the cap; it is not a protocol setting. `errors_at` keys are 0-based call positions; burner calls trap out of fuel, so they are ok:false with no state change.",
+ "spec_version": "0.5.0",
+ "source": "dogex src/indexer/updater/alkanes.rs tests block_fuel_budget_default_is_pinned, full_block_budget_runs_twenty_max_fuel_burners, block_fuel_budget_caps_and_exhausts, spec_block_fuel_vectors (figures produced by dogex under the 0.5 rules)",
+ "notes": "Per-block fuel budget (spec §6.2, 0.5 rules). Every call targets host-abi/burner.wat, which loops until it traps out of fuel. Its fuel_used includes the code fee (1 per code byte) and is 1 short of the grant because wasmi 1.1.0 traps with 1 unit it cannot spend (§6.3). Calls are in tx order within one block. `budget` other than 100,000,000 is a test override of the starting balance, used to exercise the cap; it is not a protocol setting. `granted` = min(max(1, min(fuel, MAX_FUEL)), max(R, 100000)); R after a call = max(0, R - fuel_used). `errors_at` keys are 0-based call positions; since 0.5 no call is refused for an empty budget, so it is empty. Burner calls trap, so they are ok:false with no state change. Under 0.4 these cases read 5000000 per burner and an exhausted 21st call; see profile2.json.",
  "constants": {
   "BLOCK_FUEL_BUDGET": "100000000",
   "MAX_FUEL": "5000000",
-  "exhausted_error": "block fuel budget exhausted"
+  "exhausted_error": "block fuel budget exhausted",
+  "MIN_MESSAGE_FUEL": "100000",
+  "exhausted_error_note": "Not produced since 0.5 (§6.2); kept so older receipts can be read."
  },
  "cases": [
   {
-   "name": "full_budget_twenty_max_fuel_calls",
+   "name": "full_budget_twenty_max_fuel_calls_then_the_floor",
    "budget": "100000000",
    "requested_fuel": [
     "9000000",
@@ -36,28 +38,51 @@
     "9000000"
    ],
    "expect": {
+    "granted": [
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "5000000",
+     "100000"
+    ],
     "fuel_used": [
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "5000000",
-     "0"
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "4999999",
+     "99999"
     ],
     "ok": [
      false,
@@ -82,14 +107,12 @@
      false,
      false
     ],
-    "errors_at": {
-     "20": "block fuel budget exhausted"
-    },
+    "errors_at": {},
     "budget_left": "0"
    }
   },
   {
-   "name": "last_call_capped_by_remaining_budget",
+   "name": "last_call_capped_by_remaining_budget_then_the_floor",
    "budget": "7000000",
    "requested_fuel": [
     "5000000",
@@ -99,13 +122,13 @@
    "expect": {
     "granted": [
      "5000000",
-     "2000000",
-     "0"
+     "2000001",
+     "100000"
     ],
     "fuel_used": [
-     "5000000",
-     "2000000",
-     "0"
+     "4999999",
+     "2000001",
+     "99999"
     ],
     "ok": [
      false,
@@ -113,13 +136,11 @@
      false
     ],
     "budget_left_after_each": [
-     "2000000",
+     "2000001",
      "0",
      "0"
     ],
-    "errors_at": {
-     "2": "block fuel budget exhausted"
-    }
+    "errors_at": {}
    }
   }
  ]

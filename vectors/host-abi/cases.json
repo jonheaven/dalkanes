@@ -1,6 +1,6 @@
 {
  "protocol": "dalkanes",
- "spec_version": "0.3",
+ "spec_version": "0.5.0",
  "cases": [
   {
    "name": "execute_tiny",
@@ -270,7 +270,8 @@
    },
    "expect": {
     "ok": false,
-    "fuel_used": 100000
+    "fuel_used": 99999,
+    "fuel_used_note": "0.5: the code fee is part of fuel_used and wasmi traps with 1 unit it cannot spend (spec 6.3); 0.4 recorded 100000"
    }
   },
   {

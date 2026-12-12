@@ -1,8 +1,8 @@
 {
  "protocol": "dalkanes",
- "spec_version": "0.4.4",
- "source": "dogex src/alkanes/profile_vectors.rs (each case runs once with profile 1 and once with profile 2 forced on) and src/alkanes/profile.rs tests",
- "notes": "Execution profile 2 (spec §25). Execution cases run the module `wat` as the top-level contract 1:0 at height 50 with no calldata; `contracts` are other ids reachable through call/staticcall. `profile1` / `profile2` give the outcome under each profile. `fuel_delta` = fuel_used(profile 2) - fuel_used(profile 1) - the code fee (1 fuel per code byte, §25.2) of every frame listed in `code_fee_frames` (`self` or a contract id, once per frame that was instantiated). `fuel_used_is_code_fee` means fuel_used equals the code fee of `self` alone. A profile marked `not_run` is not executed by the tests: its result depends on the host (a 4 GiB allocation). block_fuel: grants under §6.2 (profile 1) and §25.4 (profile 2) for calls in tx order. deploy: §4.2 decoding (profile 1) against §25.5 (profile 2); candidate is whether §4.1 / §25.5 looks at the body at all, deploy whether it yields code.",
+ "spec_version": "0.5.0",
+ "source": "dogex src/alkanes/profile_vectors.rs (each case runs once under the 0.4 rules and once under the 0.5 rules) and src/alkanes/profile.rs tests",
+ "notes": "What spec 0.5.0 changed (§25), case by case. `profile1` is the 0.4 outcome, `profile2` the 0.5 outcome (the current rules, from activation; dogex calls them profile 2). Execution cases run the module `wat` as the top-level contract 1:0 at height 50 with no calldata; `contracts` are other ids reachable through call/staticcall. `fuel_delta` = fuel_used(0.5) - fuel_used(0.4) - the code fee (1 fuel per code byte, §6.2) of every frame listed in `code_fee_frames` (`self` or a contract id, once per frame that was instantiated). `fuel_used_is_code_fee` means fuel_used equals the code fee of `self` alone. A side marked `not_run` is not executed by the tests: its result depends on the host (a 4 GiB allocation). block_fuel: grants under 0.4 and under 0.5 (§6.2) for calls in tx order. deploy: decoding under 0.4 and under 0.5 (§4.1, §4.2); candidate is whether the body is looked at at all, deploy whether it yields code.",
  "constants": {
   "P2_MAX_MEMORY_BYTES": 33554432,
   "P2_MAX_TABLE_ELEMENTS": 65536,
