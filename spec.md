@@ -1,8 +1,8 @@
 # Dalkanes specification
 
-**Version:** 0.5.0 (draft)
-**Status:** Experimental. The reference indexer implements this version and its unit tests pass; remaining gaps are listed in [IMPLEMENTATION.md](IMPLEMENTATION.md). Mainnet activation is pinned at block 6,466,500 (§2). No live-chain replay is claimed.
-**Carrier:** `OP_RETURN` payload beginning `0xD1 0x01`
+**Version:** 0.5.1 (draft)
+**Status:** Experimental. The reference indexer implements this version and its unit tests pass; remaining gaps are listed in [IMPLEMENTATION.md](IMPLEMENTATION.md). Mainnet activation is pinned at block 6,466,500 (§2). No live-chain replay is claimed. This is the last version whose rules apply from activation; every later rule change takes a future height (§2.1).
+**Carrier:** `OP_RETURN` whose first push is `D1 01 …` (call) or `D1 02 …` (parcel message), §5.1
 **License:** MIT
 
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHOULD, SHOULD NOT, RECOMMENDED, MAY and OPTIONAL are to be read as in RFC 2119 and RFC 8174.
@@ -40,6 +40,17 @@ A Dalkane token a wallet holds sits on a Dogecoin output (§16). Spending that o
 
 Mainnet has no Dalkanes state below 6,466,500; an indexer starts empty at that block. A deploy inscribed below the activation height is an ordinary inscription forever: it never becomes a contract, and a later call to its `block:tx` has no target (§5.4). An indexer database that processed earlier blocks under an operator setting MUST drop that state before it serves mainnet.
 
+**A reveal that straddles activation.** The deploy reveal state of §4.1 (pending chains) starts empty at the activation height: transactions below it are never read for deploys. A multi-transaction reveal whose first transaction is below 6,466,500 therefore never deploys, even when its last transaction is at or above it; the continuation transactions find no pending chain and do not open an envelope of their own. A one-transaction reveal at 6,466,500 or later deploys normally. Vector: [vectors/deploy-reveal.json](vectors/deploy-reveal.json) `straddling_*`.
+
+### 2.1 Rule changes
+
+0.5.0 and 0.5.1 apply from activation because no indexer had replayed Ðalkanes when they were published; both indexers replay once, from 6,466,500, under 0.5.1. That is the last time:
+
+- **Every rule change after 0.5.1 takes a future activation height**, announced in this spec, with its vectors, before that height is reached. Blocks below it keep the rules they were indexed under. No rule change ever again applies from 6,466,500 or from any height already indexed.
+- A rule change is any change to which deploys, calls, parcel messages or senders are recognised; to execution, fuel, limits or the host ABI; to the ledger, parcel or print rules; or to the pinned interpreter and inflater versions (§6.2, §4.2). Wording that changes no outcome on any input is not a rule change.
+- An implementation keeps every earlier rule set it needs to re-index from activation, selected by height, as the reference does for the 0.5 rules (§25).
+- A version that fixes a consensus bug the two indexers disagree on is still a rule change: the fix takes a future height, and until then both indexers keep the behaviour this spec describes. If this spec is ambiguous, the text is clarified with a future height for any outcome that changes.
+
 ## 3. Identifiers
 
 An **AlkaneId** is the pair `(block, tx)`:
@@ -57,9 +68,40 @@ An **AlkaneId** is the pair `(block, tx)`:
 
 ### 4.1 Carrier
 
-A deploy is a Doginals inscription, using the standard Dogecoin Doginals envelope in P2SH `scriptSig` data, possibly spread across a chain of transactions. The deploy transaction is the transaction in which the inscriptions indexer recognises the inscription as revealed. Its height and index give the AlkaneId.
+A deploy is a Doginals inscription in P2SH `scriptSig` data, possibly spread across a chain of transactions. Which transaction reveals it, and its content type and body, are decided by the rules below and by nothing else. They do not depend on how an inscriptions indexer numbers inscriptions, on a first-sat or offset rule, on a content store, or on an indexer setting. (Up to 0.5.0 this was left to "the inscriptions indexer", and the reference gave different results in its two numbering modes.)
 
-An inscription is a **deploy candidate** if any of these is true:
+**Pushes.** A `scriptSig` is read as a list of pushes, from the first byte. This is the push reader of ord-dogecoin, including its length quirks, so that a deploy is revealed exactly where Doginals indexers reveal the inscription:
+
+| Opcode | Push |
+| --- | --- |
+| `0x00` | the empty string |
+| `0x01`–`0x4b` | that many bytes |
+| `0x4c` `b1` | `b1` bytes |
+| `0x4d` `b1 b2` | `b1 × 256 + 0x4d` bytes (`b2` is skipped; the length is not little-endian) |
+| `0x4e` `b1 b2 b3 b4` | `b3 × 2^24 + b2 × 2^16 + b1 × 2^8 + 0x4e` bytes (`b4` is skipped) |
+| `0x51`–`0x60` | one byte, the opcode minus `0x50` (1 to 16) |
+
+Any other opcode, or a push that runs past the end of the script, makes the whole script unreadable. A **number** is a push read as a little-endian unsigned integer: the empty push is 0, and a push longer than 8 bytes is not a number.
+
+**Grammar.** Let `S1 … Sk` be the input-0 `scriptSig`s of a chain of transactions, in order. They form:
+
+1. **Nothing** when `S1` is unreadable, has fewer than 3 pushes, its push 0 is not the 3 bytes `ord`, push 1 is not a number, or push 1 is 0.
+2. Otherwise `n` = push 1, the content type is push 2 (or empty when push 2 is not valid UTF-8), the body starts empty, and reading starts at push 3 of `S1`. Repeat:
+   1. While `n > 0` and at least two pushes remain: if the next push is the number `n − 1`, append the push after it to the body, set `n` to `n − 1` and move past both; otherwise stop.
+   2. If `n = 0`, the chain is **complete**. Pushes after the last chunk (ord tags: delegate, parent, metadata) are ignored for deploys.
+   3. Otherwise, if there is no next script, the chain is **partial**.
+   4. Otherwise the next script must be readable, have at least 2 pushes, and its push 0 must be the number `n − 1`; else the chain forms **nothing**. Reading continues at its push 0.
+
+So a first script whose countdown is wrong (for example `ord 2 type 0 body`) is partial, not nothing: a later script can still continue it.
+
+**Chains.** Indexers keep a set of pending chains, each keyed by the txid of its last transaction. For each transaction in block order, coinbase included, take input 0 only:
+
+- If input 0 spends an output (any index) of a transaction that has a pending chain, append this `scriptSig` to that chain and read it. Complete: the pending chain is removed and this transaction reveals it. Partial: the pending chain is removed and stored again under this transaction's txid. Nothing: the pending chain stays as it was, and this transaction reveals nothing (even when its own `scriptSig` would open a new envelope).
+- Otherwise read this `scriptSig` alone. Complete: this transaction reveals it. Partial: store it as a pending chain under this transaction's txid. Nothing: no effect.
+
+A coinbase spends no output, so it can open a chain or reveal a one-script inscription but never continue a chain. Other inputs are never read. The **deploy transaction** is the one that completes the chain; its height and index give the AlkaneId. A reorg restores the pending chains with the rest of the block (§11). Pending chains start empty at activation (§2). Vectors: [vectors/deploy-reveal.json](vectors/deploy-reveal.json).
+
+A completed reveal is a **deploy candidate** if any of these is true:
 
 1. Its content type, compared case-insensitively as ASCII, contains `wasm` or `alkane`.
 2. Its body begins with the 4-byte sequence `00 41 4C 4B` (`\0ALK`).
@@ -75,8 +117,23 @@ For a candidate body `B`:
 
 1. **Start.** `B` MUST begin with `\0ALK`, `\0asm` or the gzip magic `1F 8B`. Otherwise this is not a deploy; there is no scan for a later offset, so a body with stray leading bytes is not a deploy.
 2. **Framing.** Call the body `S`. If `S` begins with `\0ALK` and is at least 5 bytes long, byte 4 is the deploy version and the payload is `S[5..]`. If the version is not `0x01`, this is not a deploy. Otherwise the payload is `S`.
-3. **Decompression.** If the content type contains `gzip`, or the payload begins with `1F 8B`, the payload MUST be gzip-inflated. If inflation fails, this is not a deploy. "Inflated" means exactly this (RFC 1952, as `flate2` 1.1 `GzDecoder` reads it): the header MUST have `ID1 ID2` = `1F 8B`, `CM` = 8 and no reserved `FLG` bits; a present `FHCRC` MUST match; the payload MUST be exactly **one member**, and its CRC-32 and `ISIZE` MUST match the inflated bytes. Any byte after that member's trailer (a second member, padding) makes the body not a deploy.
+3. **Decompression.** If the content type contains `gzip` (compared case-insensitively as ASCII), or the payload begins with `1F 8B`, the payload MUST be gzip-inflated as §4.2.1 specifies. If inflation fails, this is not a deploy.
 4. **Checks.** The result is the **code**. It MUST be 4 to 524,288 bytes long (512 KiB) and MUST begin with `\0asm`. Otherwise this is not a deploy. Indexers MUST stop inflating after 524,289 output bytes (one past the cap) and treat the body as not a deploy, rather than inflating unbounded input.
+
+#### 4.2.1 Accepted gzip and deflate
+
+Inflation is defined here, not by a library. A payload is accepted only when all of these hold; anything else makes the body not a deploy.
+
+- **Gzip member (RFC 1952).** Bytes `1F 8B`, `CM` = 8, `FLG` with bits 5–7 zero, 4 bytes `MTIME`, `XFL`, `OS` (any values). Then, in this order and only when their flag is set: `FEXTRA` (2-byte little-endian length and that many bytes), `FNAME` (bytes up to and including a zero byte), `FCOMMENT` (the same), `FHCRC` (2 bytes that MUST equal the low 16 bits of the CRC-32 of every header byte before them). Then one raw deflate stream, then the trailer: CRC-32 of the output (little-endian) and `ISIZE` (output length mod 2^32, little-endian), which MUST both match. The trailer MUST be the last 8 bytes of the payload: a second member, padding or any other byte after it is rejected.
+- **Deflate stream (RFC 1951)**, read bit by bit least-significant first, block by block until a block with `BFINAL` = 1 ends. Bits left over in the last byte after that block are ignored.
+  - `BTYPE` 3 is rejected.
+  - Stored block (`BTYPE` 0): skip to the next byte boundary; `LEN` MUST equal the ones' complement of `NLEN`; the `LEN` bytes MUST be present.
+  - Fixed Huffman (`BTYPE` 1): the RFC's fixed codes. Literal/length symbols 286 and 287 and distance symbols 30 and 31 are rejected when they occur.
+  - Dynamic Huffman (`BTYPE` 2): `HLIT` + 257 MUST be ≤ 286 and `HDIST` + 1 ≤ 30. The code-length code MUST be **complete** (its lengths fill the code space exactly). Code-length symbol 16 with no previous length is rejected, and a repeat that runs past `HLIT + HDIST + 2` lengths is rejected. Symbol 256 (end of block) MUST have a non-zero length. The literal/length code and the distance code MUST each be complete, with two exceptions RFC 1951 allows: a code with exactly one used symbol, of length 1; and a distance code with no used symbols at all (a block of literals only). Every other incomplete code, and every over-subscribed code, is rejected, even if the block never uses the missing codes.
+  - A distance that reaches before the first byte of the output is rejected. A symbol that has no code (an incomplete code's empty slot reached) is rejected.
+  - The output stops at 524,289 bytes (one past the code cap, §4.2 step 4); a stream that would write more is rejected.
+
+*(Informative: the reference implements this reader itself, `src/alkanes/inflate.rs`, after zlib's `puff`. zlib, zlib-rs and miniz_oxide agree with it on every complete code; they differ among themselves on incomplete codes, which is why those are spelled out. `flate2` and `miniz_oxide` are pinned exactly in the reference, `=1.1.9` and `=0.8.9`, but are no longer on the consensus path.)* Vectors: [vectors/deflate.json](vectors/deflate.json), with negative cases for each rejection above.
 
 Encoders SHOULD emit one of these exact forms:
 
@@ -109,20 +166,26 @@ A call is a transaction output whose `scriptPubKey` begins with `OP_RETURN` (`0x
 
 Push parsing:
 
-- Opcodes `0x00`–`0x4b` push that many bytes. `OP_0` (`0x00`) is a push of zero bytes and counts as a push. `OP_PUSHDATA1` (`0x4c`) and `OP_PUSHDATA2` (`0x4d`) push the length they declare.
-- Parsing stops, successfully, at the first other opcode, including `OP_PUSHDATA4` (`0x4e`), `OP_1NEGATE` and `OP_1`–`OP_16`. Later bytes are ignored.
-- A push that runs past the end of the script makes the output not a call.
+- Parsing starts at the byte after `OP_RETURN`. Opcodes `0x00`–`0x4b` push that many bytes. `OP_0` (`0x00`) is a push of zero bytes and counts as a push. `OP_PUSHDATA1` (`0x4c`) and `OP_PUSHDATA2` (`0x4d`, a 2-byte little-endian length) push the length they declare. Non-minimal pushes are accepted.
+- Parsing stops, successfully, at the first other opcode, including `OP_PUSHDATA4` (`0x4e`), `OP_1NEGATE` and `OP_1`–`OP_16`. Later bytes are ignored. So `OP_PUSHDATA4` never carries a Dalkanes message.
+- A push that runs past the end of the script means the output does not decode, as a call or as a parcel message (§16.1). If it is still a `0xD1` output (next paragraph), the transaction is ambiguous.
 - Form A is exactly one push and form C exactly two. `OP_RETURN <D1 01 ‖ cellpack> OP_0` has two pushes, so it is none of the forms: a `0xD1` output that does not decode. Vectors: [vectors/parcel.json](vectors/parcel.json) `messages`.
 
-A **`0xD1` output** is an `OP_RETURN` output whose first data push is the single byte `D1` or begins with `D1`, including a first push that runs past the end of the script. The first push is read with its declared length: `6a 4c 00 d1` and `6a 4d 00 00 d1` have an empty first push and are not `0xD1` outputs (the `D1` after it is not in any push). Vectors: `parcel.json` `empty_pushdata1_*`, `empty_pushdata2_*`. A transaction carries at most one Dalkanes message:
+A **`0xD1` output** is an `OP_RETURN` output whose first data push is either
+- exactly the single byte `D1` (declared length 1), or
+- declared length 2 or more, with its first two bytes, among those actually present in the script, equal to `D1 01` or `D1 02`.
+
+A first push that runs past the end of the script counts only when the bytes present include `D1 01` or `D1 02`. The first push is read with its declared length: `6a 4c 00 d1` and `6a 4d 00 00 d1` have an empty first push and are not `0xD1` outputs (the `D1` after it is not in any push). An `OP_RETURN` whose first push begins with `D1` followed by any other byte (`D1 03 …`, `D1 FF`, a memo or another protocol's payload that happens to start with `0xD1`) is not a `0xD1` output, has no Dalkanes effect, and does not make the transaction ambiguous. (0.5.0 and earlier classified any first push beginning `D1`; one byte of magic made every such memo burn the transaction's parcels.) Vectors: `parcel.json` `empty_pushdata1_*`, `empty_pushdata2_*`, `memo_starting_d1_*`, `pushdata1_*_running_past_the_end_*`, `unknown_version`. A transaction carries at most one Dalkanes message:
 
 - **No `0xD1` output:** no call. Input parcels move to the first non-`OP_RETURN` output (§16).
 - **Exactly one, and it decodes** as a version `0x01` call (forms A–C above, cellpack §5.2) or a version `0x02` message (§16.1): that message applies.
-- **Exactly one that does not decode** (a bad cellpack, a truncated push, an unknown version byte, a version `0x02` body that breaks §16.1), **or more than one `0xD1` output:** the transaction is ambiguous. No call runs, there is no receipt, and every input parcel burns.
+- **Exactly one that does not decode** (a bad cellpack, a truncated push, a form that is none of A–C or A′–C′, a version `0x02` body that breaks §16.1), **or more than one `0xD1` output:** the transaction is ambiguous. No call runs, there is no receipt, and every input parcel burns.
 
-The output is classified first, by its first push alone; decoding comes second. So a second `0xD1` output makes the transaction ambiguous even when it would not decode, and an `OP_RETURN` whose first push does not start with `D1` (another protocol's carrier, or `D1` in a later push) is not a `0xD1` output at all.
+The output is classified first, by its first push alone; decoding comes second. So a second `0xD1` output makes the transaction ambiguous even when it would not decode, and an `OP_RETURN` whose first push is not a `0xD1` push as defined above (another protocol's carrier, a memo, or `D1` only in a later push) is not a `0xD1` output at all.
 
-Coinbase transactions are processed like any other. A coinbase may carry a call; it has no verified sender (§6.5) because input 0 spends nothing. A coinbase output can receive a parcel; spending it waits for coinbase maturity like any coinbase output.
+An output whose `scriptPubKey` does not begin with `0x6a` is never a `0xD1` output, even when it is unspendable for another reason: `00 6a …` (an `OP_0` before `OP_RETURN`) is an ordinary output. It can hold a parcel (§16), although nobody can spend it, so a parcel sent there is lost; wallets SHOULD NOT build one.
+
+Coinbase transactions are processed like any other. A coinbase may carry a call; it never has a verified sender (§6.5), because its input 0 spends nothing and its `scriptSig` is not a signature. A coinbase output can receive a parcel; spending it waits for coinbase maturity like any coinbase output.
 
 Encoders MUST emit form A. Dogecoin Core relays by default only one `OP_RETURN` output of at most 83 script bytes, which is an 80-byte payload. So a relayable call has a cellpack of **at most 78 bytes**. A larger call is valid Dalkanes if a miner includes it, but it will not relay through default nodes.
 
@@ -168,30 +231,48 @@ Within a block, indexers MUST apply effects in this order:
 
 - `MAX_FUEL` = **5,000,000** per top-level call. It is a constant; there is no operator override.
 - Fuel granted = `max(1, min(fuel, MAX_FUEL))`.
-- Instruction fuel is the default fuel schedule of **`wasmi` 1.1.0** with `consume_fuel` enabled. The interpreter version is part of this spec: the reference pins the exact version (`wasmi = "=1.1.0"`), and changing it is a protocol change. Another implementation MUST reproduce wasmi 1.1.0's fuel accounting exactly.
+- Instruction fuel is the default fuel schedule of **`wasmi` 1.1.0** with `consume_fuel` enabled. The interpreter version is part of this spec: the reference pins the exact versions (`wasmi`, `wasmi_core`, `wasmi_ir` and `wasmi_collections` `=1.1.0`, and the validator `wasmparser` `=0.239.0`), and changing any of them is a rule change (§2.1). Another implementation MUST reproduce wasmi 1.1.0's fuel accounting exactly; §6.2.1 lists what that means.
 - **Interpreter configuration.** The reference sets every `wasmi` 1.1.0 option explicitly and tests the result:
   - proposals `mutable-global`, `saturating-float-to-int`, `sign-extension`, `multi-value`, `bulk-memory`, `reference-types`, `tail-call` and `extended-const` **on**;
   - `floats`, `memory64`, `multi-memory`, `custom-page-sizes`, `wide-arithmetic` and `simd` **off**. A module that contains any floating-point instruction or type, a 64-bit memory or a second memory fails to decode. (The reference refuses to run at all if a build turns SIMD on.);
   - stack limits: recursion depth 1,000, value stack 1,000 to 1,000,000 cells, 2 cached stacks; `EnforcedLimits` none;
-  - compilation mode **lazy translation**: the whole module is validated when it is loaded, and each function body is translated on its first call, charging wasmi's translation fuel to the running frame. Validation itself is paid for by the code fee below.
+  - compilation mode **eager**: the whole module is validated and every function body is translated when the module is loaded, before any fuel is set. wasmi 1.1.0 charges translation fuel only in its lazy modes, so under eager compilation **no translation fuel is ever charged**, and the fuel a call uses does not depend on whether an indexer compiled that module before, in this frame or another. Loading is paid for by the code fee below. (0.5.0 used lazy translation, which charged each function's translation to the frame that first called it; with an engine shared between frames that made fuel depend on history.)
+  - **locals**: a function whose parameters plus declared locals exceed **1,024** fails to decode (checked when the module is loaded, before translation). wasmi zeroes every local on each call, which no fuel pays for; the cap bounds that work to 1,024 cells per call, already covered by the fuel of the call instruction plus the frame's code fee. wasmi 1.1.0 itself refuses about 32,000.
 - **Resource limits.** Each frame's store has these limits, checked by the interpreter before it allocates:
 
   | Limit | Value | On breach |
   | --- | --- | --- |
-  | Linear memory size | 33,554,432 bytes (32 MiB, 512 pages) | Initial size over it: instantiation fails. `memory.grow` past it returns −1 (no trap) and charges nothing |
+  | Linear memory size | 33,554,432 bytes (32 MiB, 512 pages) | Initial size over it: instantiation fails, `fuel_used` = the code fee. `memory.grow` past it returns −1 (no trap) and charges nothing |
   | Table size | 65,536 elements | Initial: instantiation fails. `table.grow`: returns −1 |
   | Memories / tables / instances per frame | 1 / 1 / 1 | Instantiation fails |
 
   A successful `memory.grow` charges wasmi's copy fuel for the new bytes (1 per 64 bytes). *(Informative: alkanes-rs caps a contract's memory at 43,554,432 bytes, `src/vm/instance.rs`. 32 MiB is the next power of two below it, at least 30 times what any canonical build declares, and keeps a full call tree, depth 0–8 or nine frames, under 288 MiB. Without a cap a module could declare 65,536 pages, 4 GiB, which the indexer would allocate before any fuel is charged.)*
-- **Code fee.** Every frame, top level and nested, pays **1 fuel per byte of its code** before its module is decoded. The frame's fuel is set to `grant − fee`, and `fuel_used` includes the fee at every exit. If the fee exceeds the grant, the frame fails with `out of fuel` and `fuel_used` = the grant, without decoding.
-- Host functions charge the extra fuel listed in §7. If a host charge exceeds the remaining fuel, that is a fatal host error (§6.4).
-- **Block budget.** `BLOCK_FUEL_BUDGET` = **100,000,000** per block, and `MIN_MESSAGE_FUEL` = **100,000**. Both are constants; there is no operator override. Let `R` be the budget left before a call (100,000,000 at the first call in the block). For each call whose target exists (§5.4), in transaction-index order:
-  - fuel granted = `min(max(1, min(fuel, MAX_FUEL)), max(R, MIN_MESSAGE_FUEL))`;
-  - after the call, `R` ← `max(0, R − fuel_used)`.
-  - So a call is never refused for an empty budget: it can always use up to 100,000 fuel, enough for every Pack, Proof and fair-launch claim (§17–§20). A pull that §20.1 refuses is not executed and does not touch `R`.
-  - Deploys, and messages that produce no receipt (§10), do not touch `R`. Nested calls draw from their top-level call's grant, not separately from `R`.
-- Above the floor the budget is first come, first served in transaction order; there is no split by transaction size. The worst-case fuel of a block is 100,000,000 plus 100,000 per call after the budget is spent; each call costs a transaction fee and an `OP_RETURN` output, which bounds that. Vectors: [vectors/block-fuel.json](vectors/block-fuel.json).
-- *(Informative: why the floor.)* Without it, twenty early transactions that each ask for `MAX_FUEL` and loop until they trap leave `R` = 0, and every later call in that block, including every claim, fails. Twenty small transactions are cheap, and a miner pays nothing in its own block. The floor keeps ordinary calls working in such a block; it does not enlarge a spent budget for calls that need more than 100,000.
+- **Code fee.** Every frame, top level and nested, pays **8 fuel per byte of its code** before its module is decoded. The frame's fuel is set to `grant − fee`, and `fuel_used` includes the fee at every exit. If the fee exceeds the grant, the frame fails with `out of fuel` and `fuel_used` = the grant, without decoding. *(Informative: eager loading measured 63–275 ns per code byte in the reference, and instruction fuel about 6 ns per unit; 8 per byte keeps a load within the same order of cost as the fuel it is billed. The largest canonical build, Doge Orbital at 18,229 bytes, pays 145,832, more than the 100,000 per-message floor: a Doge Orbital pull must ask for more fuel than that in its cellpack, and cannot run on the floor alone.)*
+- **Initial memory fee.** After the module is decoded, and after the locals cap and the 32 MiB cap are checked, each frame pays **1,024 fuel per page** of initial linear memory above **16 free pages** (1 MiB). If that fee exceeds what is left of the grant, the frame fails with `out of fuel` and `fuel_used` = the grant, without instantiating. A memory of 512 pages pays 507,904. *(Informative: 1,024 per 64 KiB page is wasmi's own `memory.grow` price, 1 per 64 bytes, so declaring memory costs what growing to it costs. Instantiating 512 pages took 42.6 ms in the reference against 0.17 ms for one page. Every canonical build and template declares 1 to 4 pages.)*
+- Host functions charge the extra fuel listed in §7. If a host charge exceeds the remaining fuel, that is a fatal host error (§6.4): the frame traps at once.
+- **Block budget.** `BLOCK_FUEL_BUDGET` = **100,000,000** per block, `MIN_MESSAGE_FUEL` = **100,000** and `FLOOR_POOL` = **10,000,000** per block. All are constants; there is no operator override. Let `R` be the budget left before a call (100,000,000 at the first call in the block) and `P` the floor pool left (10,000,000 at the first call). For each call whose target exists (§5.4), in transaction-index order:
+  - `want` = `max(1, min(fuel, MAX_FUEL))`;
+  - fuel granted = `min(want, max(R, min(MIN_MESSAGE_FUEL, P)))`;
+  - if the grant is 0 (both `R` and `P` are spent), the call is **refused**: it does not run, its receipt is `ok: false`, `fuel_used` 0, empty return data, error `block fuel budget exhausted`, and a deposit is handled as for a failed call (§16.3);
+  - otherwise, after the call, the fuel it used is paid from `R` first and the rest from `P`: `from_R = min(R, fuel_used)`, `R` ← `R − from_R`, `P` ← `max(0, P − (fuel_used − from_R))`.
+  - So while the floor pool lasts, a call is not refused for an empty budget: it can use up to 100,000 fuel, enough for every Pack, Proof and fair-launch claim (§17–§20). A pull that §20.1 refuses is not executed and does not touch `R` or `P`.
+  - Deploys, and messages that produce no receipt (§10), do not touch `R` or `P`. Nested calls draw from their top-level call's grant, not separately.
+- Above the floor the budget is first come, first served in transaction order; there is no split by transaction size. The worst-case fuel of a block is 110,000,000. Vectors: [vectors/block-fuel.json](vectors/block-fuel.json).
+- *(Informative: why the floor, and why a pool.)* Without the floor, twenty early transactions that each ask for `MAX_FUEL` and loop until they trap leave `R` = 0, and every later call in that block, including every claim, fails. The floor keeps ordinary calls working in such a block. Without the pool (0.5.0), the floor made a block's fuel unbounded: thousands of cheap calls could each burn 100,000 after the budget was spent. The pool keeps a hundred floors per block, which is more claims than a block has carried, and bounds the block at 110,000,000.
+- **Block storage cap.** The storage bytes a successful top-level call wrote (§7.1, counted over its whole call tree) are added to a per-block total. A call whose bytes would take that total past **4,194,304** (4 MiB) fails: receipt `ok: false`, error `block storage cap`, with its `fuel_used` and return data, no state change, deposits refunded (§16.3). Failed calls do not add to the total. This check runs after the landing check (§16.3) and before a print birth is recorded (§20.1). *(Informative: 4 MiB is 64 calls at the per-call cap; a canonical claim writes under 200 bytes.)*
+
+### 6.2.1 What wasmi 1.1.0 does *(normative)*
+
+These are the interpreter behaviours that fuel results depend on. A second engine MUST match them; the reference gets them from the pinned wasmi.
+
+- **Instruction fuel is counted on wasmi's IR, not on Wasm instructions.** wasmi translates each function into its own register-machine instructions (several Wasm instructions often become one, and some become none) and charges **1 per IR instruction**, loads, stores, calls and instance instructions included (`FuelCosts` default: base 1, 64 bytes per fuel). Matching the figures therefore needs wasmi 1.1.0's translator (`wasmi_ir` 1.1.0); this spec does not restate it, and a second engine either embeds that translator or reproduces it instruction for instruction.
+- **Charged per basic block, up front.** The fuel of a straight-line run of IR instructions is charged when the run is entered, before its first instruction executes. A charge that does not fit traps **before** any instruction of that run executes, and takes nothing: `fuel_used` is what had been consumed before it. This is why a frame that loops until it runs out typically reports a figure a little below its grant.
+- **Copy fees,** on top of the instruction's own cost, always rounded down: `memory.grow`, `memory.copy`, `memory.fill` and `memory.init` charge `floor(bytes / 64)` (1,024 per page grown); `table.grow`, `table.copy`, `table.fill` and `table.init` charge `floor(elements / 8)`; a call, a `return` and a multi-value copy that move `v` values charge `floor(v / 8)`.
+- **Grow with too little fuel.** When `memory.grow` or `table.grow` would succeed but its fee does not fit, the frame traps out of fuel and the fee is not taken. When the grow is refused (past the 32 MiB or 65,536-element cap, §6.2), it returns −1 and charges no fee.
+- **Stack limits.** At most 1,000 wasm call frames are live in one Dalkanes frame (host imports do not count; a nested Dalkanes call runs in its own instance with its own stacks). The value stack holds at most 1,000,000 cells of 8 bytes; a called function reserves the cells wasmi's translator assigns it (its parameters, its locals and its temporaries). Exceeding either traps.
+- **Translation.** No fuel for translation (eager compilation, §6.2). A module wasmi cannot translate fails to decode: `fuel_used` = the code fee.
+
+The fuel figures in the vectors ([vectors/profile2.json](vectors/profile2.json), [vectors/host-abi/cases.json](vectors/host-abi/cases.json), [vectors/mainnet-receipts.json](vectors/mainnet-receipts.json)) are what an implementation checks itself against.
 
 ### 6.3 Steps
 
@@ -205,15 +286,21 @@ For each call, an indexer MUST:
 6. Otherwise, including a non-zero return, a trap or running out of fuel, discard every staged write.
 7. Record a receipt (§9) on both success and failure.
 
-`fuel_used` = granted fuel minus remaining fuel, at every exit once fuel has been granted: guest return, trap, and also instantiation or start-function failure, a missing `memory` or `__dalk_execute` export, and a failed calldata write. A start function's consumption is therefore always reported. Granted fuel includes the code fee (§6.2), so a module that fails to decode reports `fuel_used` = the code fee. An out-of-fuel trap is a trap, and its `fuel_used` is whatever wasmi 1.1.0 actually consumed plus the code fee: wasmi traps when the next charge does not fit, without taking the remainder, so `fuel_used` can be a little below the grant (a frame that loops until it traps typically ends 1 short). The block budget (§6.2) is reduced by that figure. A nested child's `fuel_used` is computed the same way and is deducted from its caller (§7.6).
+`fuel_used` = granted fuel minus remaining fuel, at every exit once fuel has been granted: guest return, trap, and also instantiation or start-function failure, a missing `memory` or `__dalk_execute` export, and a failed calldata write. A start function's consumption is therefore always reported. Granted fuel includes the code fee and the initial memory fee (§6.2), so a module that fails to decode reports `fuel_used` = the code fee. An out-of-fuel trap is a trap, and its `fuel_used` is whatever wasmi 1.1.0 actually consumed plus those fees: wasmi traps when the next charge does not fit, without taking the remainder, so `fuel_used` can be a little below the grant (a frame that loops until it traps typically ends 1 short). The block budget (§6.2) is reduced by that figure. A nested child's `fuel_used` is computed the same way and is deducted from its caller (§7.6).
+
+A frame that traps, by any cause, has **empty return data** (`return_hex` = `""`), whatever `return_data` had set before the trap. A frame that returns a non-zero status keeps the return data it set.
+
+**The host cannot allocate.** If an indexer cannot allocate memory that a frame is entitled to under §6.2 (its initial memory, a `memory.grow` or `table.grow` within the caps, or host buffers), it MUST stop indexing at that block, without recording a receipt, a −1 or a failed instantiation. The outcome is then not decided by the rules but by the machine, so it must not enter the state. The reference panics there.
 
 ### 6.4 Fatal host errors
 
-These make the call fail even if `__dalk_execute` later returns `0`:
+A fatal host error traps the frame **inside the import**: the guest runs no further instruction, the charge that did not fit is not taken, and `fuel_used` is what the frame had used before the import. The frame has failed as with any trap (§6.3): no return data, every staged write discarded. A nested child that hits one fails, and its caller sees −1 (§7.6). The fatal host errors are:
 
-- running out of fuel inside a host charge
-- staging more than **512** distinct storage keys in one frame
-- running out of fuel on a nested-call base charge
+- a host charge (§7) larger than the remaining fuel, including the nested-call base charge;
+- staging a 513th distinct storage key in one frame (§7.1);
+- storage writes over **65,536** bytes in one call tree (§7.1).
+
+(0.5.0 and earlier recorded the error, returned the import's error value and let the guest run on until it returned; the result was a failure either way, but the fuel and return data differed.)
 
 ### 6.5 Context values
 
@@ -232,7 +319,17 @@ These make the call fail even if `__dalk_execute` later returns `0`:
 
 > **Security note.** A contract never receives or controls DOGE. `alkane_value` proves the caller burned that much with the call, nothing more; any payout a contract makes is a host-ledger balance (§8), never DOGE. Dogecoin Core relays `OP_RETURN` outputs with a non-zero value under default policy, but wallets may refuse to build them.
 
-**Verified sender.** If input 0 of the call transaction is a standard P2PKH spend, meaning its `scriptSig` is exactly two pushes `<sig> <pubkey>` with a 33-byte compressed or 65-byte uncompressed key, and the signature verifies under the legacy sighash for input 0 with a P2PKH script code for that key, and the signature's hash-type byte is exactly `0x01` (`SIGHASH_ALL`) or `0x81` (`SIGHASH_ALL|ANYONECANPAY`), then the sender is `HASH160(pubkey)`, the 20-byte payload of that Dogecoin address. Otherwise there is no sender. `SIGHASH_ALL` commits to every output, including the carrier, so only the key holder can make a call that names them. Signature checking follows Dogecoin's (lax DER, low-S normalised before verification). The script code is exactly `76 a9 14 ‖ HASH160(pubkey) ‖ 88 ac`. Implementations MUST NOT remove `OP_CODESEPARATOR` (`0xab`) bytes from inside its 20-byte push; a pubkey hash can contain `0xab`, and deleting it changes the sighash and loses the sender. Any other hash-type byte gives no sender, even when consensus signs it as `ALL`: `0x41`, `0x21` and other bytes with undefined bits set have base type 1 but are not accepted. (dogex before 2026-12-11 accepted any byte whose low five bits were 1.) Vectors: [vectors/sender.json](vectors/sender.json), a mainnet Howl claim whose hash contains `0xab`, and four signed cases for `0x01`, `0x81`, `0x41`, `0x21`. A nested call never has a sender.
+**Verified sender.** The sender is `HASH160(pubkey)`, the 20-byte payload of a Dogecoin P2PKH address, when input 0 of the call transaction meets **every** rule below. Otherwise there is no sender. The rules are stated in full here and do not depend on any library's parser.
+
+1. **Input.** The transaction is not a coinbase, and input 0's previous output is not null. (A coinbase never has a sender.)
+2. **Pushes.** The `scriptSig` is exactly two direct pushes and nothing else: one byte `L1` in `0x01`–`0x4b`, then `L1` bytes `sig`, then one byte `L2` in `0x01`–`0x4b`, then `L2` bytes `pubkey`, ending exactly at the end of the script. `OP_PUSHDATA1`, `OP_PUSHDATA2` and `OP_PUSHDATA4` are not accepted, nor are `OP_0`, `OP_1`–`OP_16`, a third push or any trailing byte. (Dogecoin Core's standardness requires minimal pushes, and a DER signature and a key are always under 76 bytes, so every standard P2PKH spend has this form.)
+3. **Hash type.** The last byte of `sig` is exactly `0x01` (`SIGHASH_ALL`). Every other byte gives no sender, including `0x81` (`SIGHASH_ALL|ANYONECANPAY`) and bytes such as `0x41` or `0x21` that consensus signs as `ALL`. `SIGHASH_ALL` without `ANYONECANPAY` commits to every input and output, so the signature cannot be lifted into input 0 of another transaction; an `ANYONECANPAY` signature commits to no other input, so whoever sees one can move it into input 0 of a different transaction with the same outputs, and 0.5.0's acceptance of `0x81` made that transaction's call carry the signer's sender.
+4. **Strict DER (BIP 66).** The rest of `sig` (without the hash-type byte) is `30 len 02 lenR R 02 lenS S`, where: the total is 8 to 72 bytes; `len` = total − 2; `lenR` ≥ 1, `lenS` ≥ 1, the byte before `R` and the byte before `S` are `02`, and `lenR + lenS + 6` = total; `R` and `S` are not negative (first byte < `0x80`) and have no unnecessary leading zero (a leading `0x00` only when the next byte is ≥ `0x80`). This is Dogecoin Core's `IsValidSignatureEncoding`, applied to the signature without its hash-type byte.
+5. **Values.** `R` and `S`, as big-endian integers, are in `[1, n − 1]` where `n` is the secp256k1 group order, and **`S` ≤ `n / 2`** (low-S, Dogecoin Core's standardness rule `SCRIPT_VERIFY_LOW_S`). A high-S signature is rejected, not normalised.
+6. **Key.** `pubkey` is 33 bytes beginning `02` or `03`, or 65 bytes beginning `04`, and is a point on the curve. Hybrid keys (`06`, `07`) and every other length or prefix are rejected.
+7. **Signature.** ECDSA verification of `(R, S)` with that key succeeds over the legacy sighash for input 0 with hash type `0x01` and script code exactly `76 a9 14 ‖ HASH160(pubkey) ‖ 88 ac`. Implementations MUST NOT remove `OP_CODESEPARATOR` (`0xab`) bytes from inside its 20-byte push; a pubkey hash can contain `0xab`, and deleting it changes the sighash and loses the sender.
+
+The sender is not checked against the output input 0 spends: the indexer need not look the previous output up. `SIGHASH_ALL` commits to every output, including the carrier, so only the key holder can make a call that names them. Vectors: [vectors/sender.json](vectors/sender.json): a mainnet Howl claim whose hash contains `0xab`, `0x01` with a compressed and an uncompressed key, and negative cases for `0x81`, `0x41`, `0x21`, a hybrid key, `OP_PUSHDATA1`/`2`/`4` pushes, a trailing push, high S, non-strict DER and a coinbase. A nested call never has a sender.
 
 **Incoming parcels.** A version `0x01` call sees an empty list. A version `0x02` call sees the deposits routed into it (§16). Simulations may supply a list either way.
 
@@ -244,16 +341,30 @@ These make the call fail even if `__dalk_execute` later returns `0`:
 
 ## 7. Host ABI (`env` module)
 
-Pointers and lengths are `i32`. A negative length is treated as 0. Out-of-bounds guest memory access returns the function error value (or silently returns for void imports); a preceding fuel charge can still take effect. For a successful `call`, the child's return data is copied out first; if that copy is out of bounds, `call` returns −1 and the child's writes are discarded as if it had failed (§7.6). Ids passed as `i64` MUST satisfy `block ≥ 0` and `0 ≤ tx ≤ 2^32 − 1`; otherwise the import returns its error value (−1 for `ledger_get`, `staticcall` and `call`; 0 for `ledger_mint` and `ledger_transfer`). Ids are never clamped or truncated.
+Pointers and lengths are passed as `i32`.
+
+- **Pointers are unsigned.** A pointer is the `i32` reinterpreted as an unsigned 32-bit offset into the frame's linear memory: `-4` is offset 4,294,967,292. An access `[p, p + n)` is in bounds only when `p + n` ≤ the memory's current size in bytes, computed without overflow. A pointer is never clamped. An out-of-bounds access is not a trap: the import returns its error value (−1, 0 for `verify_schnorr` and the `ledger_mint`/`ledger_transfer`/`parcel_*` imports, nothing for void imports), as listed below.
+- **Lengths.** A negative length is treated as 0. Length caps are applied to that value.
+- **Ids** passed as `i64` MUST satisfy `block ≥ 0` and `0 ≤ tx ≤ 2^32 − 1`; otherwise the import returns its error value (−1 for `ledger_get`, `staticcall` and `call`; 0 for `ledger_mint`, `ledger_transfer` and `parcel_send`). Ids are never clamped or truncated.
+- **Order.** Every import that charges fuel does its work in this order, and stops at the first step that fails:
+  1. **Size caps** that the table below says cost nothing (`storage_get` key over 256, `storage_set` key over 256 or value over 4,096): return the error value or nothing, no charge.
+  2. **The charge**, computed from the lengths (capped as the table says) and nothing else. If it does not fit, that is fatal (§6.4): the frame traps and nothing is charged.
+  3. **Context checks** (no verified sender, a nested frame for a top-level-only import, an invalid id, a bad account length, a zero amount, a negative `vout`, the balance checks), then the frame's exported `memory` (missing: error value), then the **reads** of guest memory in argument order, then the **writes**. A failure here returns the error value and the charge stays taken.
+  4. The effect (stage the write, set return data, append the log, stage the ledger change).
+
+  `return_data` and `log` follow the same order (charge, then the read). §7.6 gives the order for nested calls.
+- For a successful `call`, the child's return data is copied out before the child's writes are adopted; if that copy is out of bounds, `call` returns −1 and the child's writes are discarded as if it had failed (§7.6).
 
 ### 7.1 Storage
 
 | Import | Signature | Fuel | Behavior |
 | --- | --- | --- | --- |
 | `storage_get` | `(key_ptr, key_len, out_ptr, out_max) -> i32` | 1,000 + key_len | `key_len` > 256: returns −1, no charge. Reads, in order: the value staged for this contract earlier in the same top-level call (including by nested calls), the stored value as of the start of the call (§6.1), else empty. A missing key reads as empty. Writes `min(len, out_max)` bytes and returns that count. So a missing or empty key returns `0`. |
-| `storage_set` | `(key_ptr, key_len, val_ptr, val_len)` | 1,000 + key_len + val_len | `key_len` > 256 or `val_len` > 4,096: silent no-op, no charge. Otherwise stages the write. A 513th distinct key is fatal. A zero-length value is stored as present-but-empty. |
+| `storage_set` | `(key_ptr, key_len, val_ptr, val_len)` | 1,000 + key_len + val_len | `key_len` > 256 or `val_len` > 4,096: silent no-op, no charge. Otherwise charges, reads the key, then the value (out of bounds: no-op, charge kept), then stages the write. A 513th distinct key in this frame is fatal. Then `key_len + val_len` is added to the call tree's **write bytes**; if that total exceeds 65,536 it is fatal. A zero-length value is stored as present-but-empty. |
 
 Storage is per contract. The persistent key is `AlkaneId (12 bytes) ‖ key`.
+
+**Write bytes** count every `storage_set` that reached the staging step in the whole top-level call, nested frames included, and they are not given back when a nested call fails or a `staticcall` discards its writes. A rewrite of the same key counts again. The total of a successful call also counts against the block's storage cap (§6.2).
 
 ### 7.2 Output
 
@@ -276,15 +387,15 @@ Storage is per contract. The persistent key is `AlkaneId (12 bytes) ‖ key`.
 | `incoming_count` | `() -> i32` | 0 |
 | `incoming_get` | `(i, out_ptr) -> i32` | 0 |
 
-`alkane_sender` writes the 20-byte verified sender (§6.5) at `out_ptr` and returns 20. It returns −1 if there is no verified sender, in a nested call, or if the write is out of bounds.
+`alkane_sender` charges 1,000, then writes the 20-byte verified sender (§6.5) at `out_ptr` and returns 20. It returns −1, with the charge taken, if there is no verified sender, in a nested call, or if the write is out of bounds.
 
-`incoming_get` writes 32 bytes: `token_block` (u64 LE), `token_tx` (u64 LE, zero-extended), `amount` (u128 LE). It returns 32, or −1 if `i` is out of range.
+`incoming_get` writes 32 bytes: `token_block` (u64 LE), `token_tx` (u64 LE, zero-extended), `amount` (u128 LE). It returns 32, or −1 if `i` (read as unsigned, so a negative `i` is out of range) is out of range or the write is out of bounds.
 
 ### 7.4 Crypto
 
 | Import | Signature | Fuel | Behavior |
 | --- | --- | --- | --- |
-| `sha256` | `(ptr, len, out_ptr) -> i32` | 2,000 | Hashes `min(len, 65536)` bytes and writes the 32-byte digest. Returns 32 or −1. |
+| `sha256` | `(ptr, len, out_ptr) -> i32` | 2,000 + 3 per byte hashed | Charges for `m = min(len, 65536)` bytes, then hashes those `m` bytes at `ptr` and writes the 32-byte digest at `out_ptr`. Returns 32, or −1 (charge kept) if the read or the write is out of bounds. |
 | `verify_schnorr` | `(msg32_ptr, pk32_ptr, sig64_ptr) -> i32` | 25,000 | BIP-340 verification of a 64-byte signature over a 32-byte message with an x-only key. Returns 1 if valid, else 0. |
 
 A contract that needs authorisation MUST check it itself. It can use `alkane_sender` (§6.5), which ties the call to a Dogecoin key, or have the caller sign a domain-separated message and call `verify_schnorr`. A call without a verified sender is anonymous.
@@ -302,7 +413,7 @@ See §8 for the data model. Amounts are passed as two `i64` halves, `amount = (u
 | `parcel_withdraw` | `(vout: i32, lo: i64, hi: i64) -> i32` | 3,000 | Top-level only. Debits this contract's 12-byte account of its own id and pushes those units onto `vout`. Returns 1, or 0 when the balance is short, the amount is 0, `vout` is negative, or the call is nested. If `vout` does not exist or is an `OP_RETURN`, the whole call fails when it returns (§16). |
 | `parcel_send` | `(token_b: i64, token_tx: i64, vout: i32, lo: i64, hi: i64) -> i32` | 3,000 | Top-level only. Debits this contract's 12-byte account of `token` and pushes that token onto `vout`. Returns 1, or 0 when the balance is short, the id is invalid, the amount is 0, `vout` is negative, or the call is nested. If `vout` does not exist or is an `OP_RETURN`, the whole call fails when it returns (§16). |
 
-For all three `parcel_*` imports the fuel is charged first, so a call that returns 0 still pays it, and running short is fatal (§6.4). A debit made by `parcel_withdraw` or `parcel_send` is a staged ledger write: it commits only if the call succeeds and passes the landing check (§16). Several `parcel_*` calls may name the same output; the amounts add.
+For every ledger and `parcel_*` import the fuel is charged first, so a call that returns 0 or −1 still pays it, and running short is fatal (§6.4). A debit made by `parcel_withdraw` or `parcel_send` is a staged ledger write: it commits only if the call succeeds and passes the landing check (§16). Several `parcel_*` calls may name the same output; the amounts add.
 
 ### 7.6 Nested calls
 
@@ -313,9 +424,19 @@ For all three `parcel_*` imports the fuel is charged first, so a call that retur
 
 Rules for both:
 
-- Depth: a top-level call is depth 0. A nested call from depth ≥ 8 returns −1.
-- The base charge is 10,000 fuel, and running short is fatal. After it, the child gets `min(remaining, fuel)`, and the fuel the child uses, including its code fee (§6.2), is deducted from the caller. If that grant is 0 (the caller passed `fuel` 0, or has nothing left), the child does not run, its code is not loaded, and the call returns −1. No frame runs on fuel its caller did not have.
-- Calldata is the `min(cd_len, 16384)` bytes at `cd_ptr`. They are passed raw, not re-encoded.
+- **Order.** Each step that fails returns −1 at once (except where it says fatal):
+  1. depth: a top-level call is depth 0; a nested call from depth ≥ 8 returns −1, **with no charge**;
+  2. the **base charge** of 10,000 fuel; running short is fatal (§6.4);
+  3. the target id (§7 id rule);
+  4. the caller's exported `memory`;
+  5. the calldata read: `min(cd_len, 16384)` bytes at `cd_ptr` (a negative `cd_len` is 0);
+  6. the target's code, visible under §5.4;
+  7. the grant `min(remaining, max(fuel, 0))`; if it is 0 (the caller passed `fuel` ≤ 0, or has nothing left) the child does not run and its code is not loaded;
+  8. the child runs; then, if it succeeded, the return-data copy (below).
+
+  From step 3 on, a −1 keeps the base charge.
+- The fuel the child uses, including its code and memory fees (§6.2), is deducted from the caller. No frame runs on fuel its caller did not have.
+- Calldata is passed raw, not re-encoded.
 - Child context: `myself` = target, `caller` = the calling contract, `alkane_block` and `alkane_time` inherited, `alkane_tx` = 0, `alkane_value` = 0, `incoming` empty.
 - The child sees everything staged so far in the top-level call: ledger writes, and storage writes for every contract (including its own, from earlier nested calls). Below that it reads state as of the start of the call (§6.1). The target must be visible under §5.4.
 - If the target does not exist, or the child fails, the nested call returns −1 and the child has no effect: every storage and ledger write it (and anything it called) staged is undone, restoring the exact staged state from before the call, and its logs are dropped. The fuel it used is still charged.
@@ -357,7 +478,8 @@ Dalkanes has no cenotaphs for DOGE. A malformed `0xD1` message does not move DOG
 | Target has no code | No effect, no receipt |
 | Below activation height | No effect, no receipt |
 | Instantiation error, trap, out of fuel, non-zero status, fatal host error | Receipt with `ok: false`, no state change |
-| Block fuel budget spent (§6.2) | Not a refusal: the call runs on the 100,000 per-message floor |
+| Block fuel budget spent (§6.2) | The call runs on the 100,000 per-message floor while the block's floor pool lasts; after that, receipt `ok: false`, `fuel_used` 0 |
+| Block storage cap reached (§6.2) | Receipt `ok: false`, no state change |
 | Call returns `0` but names a parcel output that is missing or an `OP_RETURN` (§16) | Receipt with `ok: false`, no state change, deposits refunded |
 | Version `0x02` message with no call | No receipt; edicts and pointer route the parcels; a deposit edict goes to the pointer (§16.3) |
 | Version `0x02` call whose target has no code | No receipt; parcels routed, deposits refunded to the pointer (§16.3) |
@@ -386,6 +508,11 @@ The Dogecoin transaction itself is always valid or invalid by Dogecoin's own rul
 | `BLOCK_FUEL_BUDGET` per block | 100,000,000 |
 | Distinct storage writes per frame | ≤ 512 |
 | Storage key / value | 256 B / 4,096 B |
+| Storage bytes written per call tree | 65,536 (key + value of every `storage_set`) |
+| Storage bytes written per block | 4,194,304 (successful calls) |
+| Floor pool per block | 10,000,000 |
+| Parameters + locals per function | 1,024 |
+| Free initial memory | 16 pages (1 MiB) |
 | Return data | 16,384 B |
 | Log entry | 256 B |
 | `sha256` input | 65,536 B |
@@ -401,7 +528,7 @@ The Dogecoin transaction itself is always valid or invalid by Dogecoin's own rul
 | Memories / tables / instances per frame | 1 / 1 / 1 |
 | Log entries per frame | 64 |
 
-Host fuel: code fee 1 per code byte per frame, storage op 1,000 + 1 per byte, `return_data` 1 per byte, `log` 100 + 1 per byte, `sha256` 2,000, `verify_schnorr` 25,000, `alkane_sender` 1,000, ledger op 3,000, nested-call base 10,000.
+Host fuel: code fee 8 per code byte per frame, initial memory 1,024 per page above 16, storage op 1,000 + 1 per byte, `return_data` 1 per byte, `log` 100 + 1 per byte, `sha256` 2,000 + 3 per byte, `verify_schnorr` 25,000, `alkane_sender` 1,000, ledger op 3,000, nested-call base 10,000.
 
 ## 13. Conventions *(informative)*
 
@@ -433,7 +560,7 @@ The `__dalk_execute` status codes other than `0` are contract-defined. A receipt
 | 10 / 11 | — | still locked / nothing is locked (den, Bone) | — | — |
 | 12 / 13 | — | ledger move failed / burn short of the claim price | — | — |
 
-The receipt error `parcel sent to a missing or OP_RETURN output` (§16.3) comes from the indexer, not the contract. (`block fuel budget exhausted` was an indexer error under 0.4; since 0.5 no call is refused for the budget, §6.2.)
+The receipt errors `parcel sent to a missing or OP_RETURN output` (§16.3), `block storage cap` and `block fuel budget exhausted` (§6.2) come from the indexer, not the contract. Since 0.5.1 a call is refused for the budget only when the floor pool is spent too.
 
 ## 14. Relationship to Bitcoin ALKANES *(informative)*
 
@@ -446,7 +573,7 @@ The receipt error `parcel sent to a missing or OP_RETURN output` (§16.3) comes 
 | Assets | Protorune balances bound to UTXOs, with edicts, pointer and refund pointer | Version `0x02` parcels bound to outputs, plus the host ledger while a contract holds coins (§16). Not Ðunes. | Own marker and own rules, same UTXO idea. A dunestone has no protostone tag, so the parcel is a `0xD1` message. |
 | Caller identity | Context with incoming parcels, plus the full transaction and block (`__load_transaction`, `__load_block`) | `alkane_sender`: the P2PKH key that signed input 0 with `SIGHASH_ALL`; contracts can also verify Schnorr signatures | A signature and key do not fit in a 78-byte cellpack, so the transaction's own signature is the authorisation |
 | Runtime | `wasmi` fuel inside the METASHREW WASM indexer | `wasmi` 1.1.0 (pinned) fuel inside a native indexer | Same metering idea, no separate METASHREW process |
-| Fuel budget | 100M per block, split by vsize, 90k minimum per message | 5M per call; 100M per block, first come first served in tx order above a 100k minimum per message (§6.2); every frame also pays 1 fuel per code byte | Same block ceiling and a similar minimum, simpler allocation |
+| Fuel budget | 100M per block, split by vsize, 90k minimum per message | 5M per call; 100M per block, first come first served in tx order above a 100k minimum per message drawn from a 10M pool (§6.2); every frame also pays 8 fuel per code byte | Same block ceiling and a similar minimum, simpler allocation |
 | Contract ABI | `__execute`, `__request_context` / `__load_context`, `__request_storage` / `__load_storage`, `__call` / `__staticcall` / `__delegatecall`, `__returndatacopy`, … | `__dalk_execute(ptr, len)`, plus the `env` imports in §7 | Smaller ABI. ALKANES contracts must be ported. |
 | Genesis contracts | DIESEL at `[2,0]` | No hard-coded genesis installation found. Templates are ordinary deploys. | No equivalent bootstrap implementation |
 | Activation | Block 880,000 | Mainnet block 6,466,500 (spec constant, §2); testnet not set | |
@@ -481,7 +608,7 @@ The body is the version byte and then these LEB128 fields, each read with the va
 1. Version byte `0x02`.
 2. **Pointer.** `u32::MAX` (4,294,967,295) means no pointer. `u32::MAX − 1` (4,294,967,294) means the call's deposit (§16.3). Any other value is an output index. A value above `u32::MAX` does not decode.
 3. **Edict count**, at most 16. A larger count does not decode.
-4. **Each edict:** token block (≤ 2^64 − 1), token tx (≤ 2^32 − 1), amount (u128), output (≤ 2^32 − 1). A value out of range does not decode. Amount `0` means the rest of that token. Output `u32::MAX − 1` deposits into the call.
+4. **Each edict:** token block (≤ 2^64 − 1), token tx (≤ 2^32 − 1), amount (u128), output (≤ 2^32 − 1). A value out of range does not decode. Amount `0` means the rest of that token. Output `u32::MAX − 1` deposits into the call. Output `u32::MAX` is not the no-pointer sentinel here: it names an output that does not exist, so the amount burns (§16.2).
 5. **Has call:** `0` or `1`. Any other value does not decode. If `1`, a cellpack (§5.2) follows and must decode.
 
 Every field must be present. Bytes after the last field (after the cellpack, or after a has-call of `0`) are ignored. A body that does not decode makes the transaction ambiguous (§5.1): no call runs and every input parcel burns.
@@ -567,6 +694,8 @@ inputs                             outputs
 ```
 
 Input 2 and output 2 are the only things the seller's signature covers. A buyer who does not already have two clean padding coins and a payment coin first makes a self-transfer that creates them, then spends those pads as inputs 0 and 1. The buyer signs their own inputs `SIGHASH_ALL`.
+
+> **Security note: the `SIGHASH_SINGLE` bug.** Under the legacy sighash Dogecoin inherits from Bitcoin, a `SIGHASH_SINGLE` signature on an input whose index has **no output of the same index** signs the constant `1` (the digest `01 00 … 00`), not the transaction. Such a signature is valid for that key in **any** transaction, so whoever sees it can spend every coin of that key that is signed the same way. A seller MUST sign `0x83` only at an index where the sale transaction has an output (index 2 above, which always exists), and a market MUST check this before it relays a listing. A wallet MUST refuse to produce a `SIGHASH_SINGLE` signature for an index past the last output. A `0x83` signature in input 0 never gives a sender (§6.5).
 
 A listing is one whole coin. A market SHOULD accept a listing only when:
 
@@ -804,7 +933,7 @@ The live Proof `6475242:19` is the Proof row. These hashes are not in the table.
 
 ## 25. Changes from 0.4
 
-0.5.0 (2026-12-11) changes execution and deploy rules **from activation (block 6,466,500)**, not from a later height. There is no earlier rule set to keep: both indexers of Ðalkanes (dogex and thedoginalsexplorer/indexers) replay from 6,466,500 under these rules. Receipts recorded under 0.4 are superseded by that replay. In dogex the 0.4 behaviour survives only in tests that document the difference (it is called "profile 1" there, the 0.5 rules "profile 2").
+0.5.0 and 0.5.1 (2026-12-11) change execution and deploy rules **from activation (block 6,466,500)**, not from a later height. There is no earlier rule set to keep: both indexers of Ðalkanes (dogex and thedoginalsexplorer/indexers) replay once from 6,466,500 under 0.5.1. Receipts recorded under 0.4 are superseded by that replay. In dogex the 0.4 behaviour survives only in tests that document the difference (it is called "profile 1" there, the 0.5 rules "profile 2"). No later change applies from activation (§2.1). The first table is 0.5.0; the second is what 0.5.1 changes on top of it.
 
 | Area | 0.4 | 0.5 (§) |
 | --- | --- | --- |
@@ -818,7 +947,28 @@ The live Proof `6475242:19` is the Proof row. These hashes are not in the table.
 | `return_data` / `log` | free, logs unlimited | 1 per byte / 100 + 1 per byte, 64 log entries (§7.2) |
 | Nested call with no fuel | child still gets 1 unit, unbilled | child does not run, returns −1 (§7.6) |
 
-Effect on results: every canonical build (§24), the fair-launch, pool and token templates load and return the same values; their `fuel_used` rises by their code size plus the per-byte host fees. The four Proof prints re-run to `fuel_used` 19,947 (0.4: 11,219); the other cases in [vectors/mainnet-receipts.json](vectors/mainnet-receipts.json) carry their 0.4 figures, marked `"rules": "0.4"`, until the replay. A call whose cellpack asked for less fuel than its 0.5 cost now traps out of fuel. Vectors for each row: [vectors/profile2.json](vectors/profile2.json) (0.4 and 0.5 outcome side by side).
+| Area | 0.5.0 | 0.5.1 (§) |
+| --- | --- | --- |
+| Sender | `0x01` or `0x81`; "two pushes" with any push opcode; lax DER, high S normalised; any 33/65-byte key the library parsed, hybrid included | `0x01` only; exactly two direct pushes; strict DER (BIP 66) and low S; keys `02`/`03` (33 bytes) or `04` (65 bytes) only; a coinbase never has a sender (§6.5) |
+| `0xD1` output | first push begins `D1` | first push is exactly `D1`, or begins `D1 01` / `D1 02`; a memo beginning `D1 xx` is not a carrier (§5.1) |
+| Deploy reveal | "as the inscriptions indexer recognises it" (dogex: depended on `DOGEX_NUMBERING`) | push reader, grammar and chain rules written out, one path; a reveal begun below activation never deploys (§4.1, §2) |
+| Gzip / deflate | as `flate2` 1.1 reads it | an exact accepted subset: incomplete Huffman codes rejected except the two RFC 1951 cases (§4.2.1) |
+| Compilation | lazy: translation fuel charged to the first caller, dependent on engine sharing | eager: no translation fuel (§6.2) |
+| Code fee | 1 per byte | 8 per byte (§6.2) |
+| Initial memory | free up to 32 MiB | 1,024 fuel per page above 16 pages (§6.2) |
+| Locals | up to wasmi's limit (about 32,000) | parameters + locals ≤ 1,024 per function (§6.2) |
+| Fuel out inside a host import | error recorded, guest runs on | the frame traps at once; the failed charge is not taken (§6.4) |
+| Return data after a trap | what was set before the trap | empty (§6.3) |
+| Host import order | unspecified; dogex checked the id before the nested-call charge | caps, charge, checks, memory, reads, writes; nested calls charge before the id (§7, §7.6) |
+| Pointers | dogex clamped a negative `alkane_sender` pointer to 0 | unsigned 32-bit offsets, never clamped (§7) |
+| `sha256` | 2,000 | 2,000 + 3 per byte (§7.4) |
+| Storage bytes | no byte cap | 65,536 per call tree (fatal), 4 MiB per block (§7.1, §6.2) |
+| Per-message floor | unlimited after the budget | drawn from a 10,000,000 pool per block; refused when both are spent (§6.2) |
+| Host out of memory | unspecified | the indexer stops (§6.3) |
+| Interpreter pins | `wasmi` `=1.1.0` | also `wasmi_core`, `wasmi_ir`, `wasmi_collections` `=1.1.0` and `wasmparser` `=0.239.0`; wasmi's fuel behaviours written down (§6.2.1) |
+| Governance | — | every later rule change takes a future height (§2.1) |
+
+Effect on results: every canonical build (§24), the fair-launch, pool and token templates load and return the same values (each declares at most 4 pages and uses few locals, so the memory fee and the locals cap do not touch them); their `fuel_used` rises by 8 times their code size plus the per-byte host fees, less the lazy translation fuel 0.4 charged. The four Proof prints re-run to `fuel_used` 77,956 (0.5.0: 19,947; 0.4: 11,219); the other cases in [vectors/mainnet-receipts.json](vectors/mainnet-receipts.json) carry their 0.4 figures, marked `"rules": "0.4"`, until the replay. A call whose cellpack asked for less fuel than its 0.5.1 cost now traps out of fuel; the cellpack fuel of the recorded calls was not kept, so only the replay shows whether any did. No recorded mainnet carrier, sender or deploy is classified differently under 0.5.1 in the vectors. Vectors for each row: [vectors/profile2.json](vectors/profile2.json) (0.4 and 0.5.1 outcome side by side).
 
 ## Appendix A. Indexer HTTP API *(informative)*
 
@@ -854,7 +1004,7 @@ A dry run of a pull applies the same pre-run refusals as a block (§20.1), then 
 
 A wallet MUST NOT broadcast a claim or a pull when a dry run for that sender, at one past the indexed tip, is not ok. The fee is spent either way: Dogecoin confirms the transaction, and the program or the gate mints nothing. Two refusals are not a reason to hold the signature, because the transaction is mined in a later block: `this block already claimed`, `this block already pulled`, and status 7. The address refusal (status 5, `this address already claimed`, `this address already pulled`) and a full supply (status 6, `the collection is full`) are. A wallet that has broadcast a claim for that sender and target, and has not yet seen its receipt, MUST NOT broadcast another. The program refusing inside the wasm does not save the fee. The check has to happen before the signature.
 
-Dry-run fuel follows §6.2: the grant is `max(1, min(requested, MAX_FUEL))`. If the request omits `fuel`, the grant is `MAX_FUEL`. A requested fuel of 0 therefore grants 1, not the cap. The dry run is a single call with that grant, as if it were first in a new block; it does not consume, and does not apply, the residual budget of a block still being indexed. A wallet SHOULD pass the same fuel it will put in the cellpack, or a dry run at the 5,000,000 cap can look successful for a call that will be mined with less. The cost includes the code fee of every frame (§6.2), so a call needs at least its target's code size in fuel before it runs a single instruction.
+Dry-run fuel follows §6.2: the grant is `max(1, min(requested, MAX_FUEL))`. If the request omits `fuel`, the grant is `MAX_FUEL`. A requested fuel of 0 therefore grants 1, not the cap. The dry run is a single call with that grant, as if it were first in a new block; it does not consume, and does not apply, the residual budget of a block still being indexed. A wallet SHOULD pass the same fuel it will put in the cellpack, or a dry run at the 5,000,000 cap can look successful for a call that will be mined with less. The cost includes the code fee of every frame (§6.2), so a call needs at least 8 times its target's code size in fuel before it runs a single instruction.
 
 The reference accepts `sender_hex` (20-byte hex). An implementation MAY also accept a Dogecoin P2PKH address as `sender`; both name the same 20-byte verified-sender payload (§6.5).
 

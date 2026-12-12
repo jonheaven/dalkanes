@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.5.1 (draft, 2026-12-11)
+
+Folds in every fix from two adversarial reviews of 0.5.0 (execution, and wire/ledger). Like 0.5.0 these rules apply **from activation (6,466,500)**: no indexer had replayed yet, and both (dogex, thedoginalsexplorer/indexers) replay once under 0.5.1. It is the last version to do so: §2.1 (new) requires every later rule change to take a future activation height. `TDE_UPGRADE.md` lists what thedoginalsexplorer/indexers must change.
+
+Splits between implementations:
+
+- §6.5 verified sender, written without reference to any library: not a coinbase; `scriptSig` exactly two direct pushes (`0x01`–`0x4b`; no `OP_PUSHDATA1/2/4`, no `OP_0`/`OP_N`, nothing after); hash type exactly `0x01` (`0x81` dropped: an `ANYONECANPAY` signature can be moved into input 0 of another transaction); strict DER (BIP 66) and low S (`S` ≤ n/2, rejected, not normalised), `R`, `S` in [1, n−1]; key `02`/`03` with 33 bytes or `04` with 65 bytes (hybrid rejected). `sender.json`: 14 cases (3 with a sender, 11 without).
+- §6.4: running out of fuel inside a host import (and every other fatal host error) traps the frame at once; the failed charge is not taken and `fuel_used` is what was used before the import. 0.5.0 recorded the error and let the guest run on.
+- §6.2: eager compilation. wasmi 1.1.0 charges translation fuel only when translating lazily (checked in its source and measured: lazy 430 fuel on a first call that costs 66 eagerly), so no translation fuel enters consensus and fuel no longer depends on whether an engine had compiled the module before.
+- §4.2.1 (new): the accepted gzip/deflate subset is specified bit by bit. Incomplete Huffman codes are rejected except the two RFC 1951 allows (a single code of length 1; a distance code with no codes). The reference inflates with its own `puff`-style reader (`src/alkanes/inflate.rs`); `flate2` `=1.1.9` and `miniz_oxide` `=0.8.9` are pinned but off the consensus path. Every canonical build at gzip levels 0–9 and every vector deploy still inflates. `deflate.json`: 29 cases, including the single length-2 code miniz_oxide accepts and zlib refuses.
+- §7, §7.6: the order of checks and charges in every import (free size caps, then the charge, then context checks, memory, reads, writes); the nested-call fee comes after the depth check and before the id, memory and calldata checks, which return −1 with the fee kept; return data is empty after a trap; pointers are unsigned 32-bit offsets, out of range returns the error value, never clamped (dogex clamped `alkane_sender`'s pointer to 0).
+
+Future reindexes avoided now:
+
+- §5.1: a `0xD1` output's first push is exactly `D1`, or begins `D1 01` / `D1 02`. A memo starting `D1 xx` (for example Cyrillic UTF-8) is no longer a carrier and no longer burns the transaction's parcels. `parcel.json`: `unknown_version` is now `none`; new memo cases. No recorded mainnet carrier changes.
+- §4.1: the deploy reveal (ord-dogecoin push reader and its PUSHDATA2/4 length quirks, the grammar, pending chains keyed by the last txid, coinbase rules) is written into the spec and no longer depends on the Doginals numbering mode. A reveal begun below activation never deploys (§2). `deploy-reveal.json`: 21 cases.
+- Replay: deploys are re-derived from the blocks under 0.5.1, never copied from a stored 0.4 acceptance; the print gate (§20.1) compares the deployed wasm's hash with §24, not a stored label.
+
+DoS caps (every canonical build still runs with unchanged results):
+
+- §6.2 code fee 1 → **8** fuel per code byte (eager loading measured 63–275 ns per byte, instruction fuel about 6 ns per unit).
+- §6.2 initial memory: **1,024** fuel per page above **16** free pages (wasmi's own `memory.grow` price; canonical builds and templates declare 1–4 pages).
+- §6.2 locals: parameters + locals ≤ **1,024** per function, or the module fails to decode (wasmi's limit is about 32,000; a 30,000-local call took 26 µs to zero against 0.2 µs at 1,024). There is no separate per-call zeroing charge: wasmi 1.1.0 has no hook to charge it, and the cap bounds the work.
+- §7.1 storage: **65,536** bytes written per call tree (fatal) and **4,194,304** per block (`block storage cap`).
+- §7.4 `sha256`: 2,000 + **3** per byte (measured 17.9 ns per byte).
+- §6.2 the 100,000 per-message floor draws from a **10,000,000** pool per block; when the budget and the pool are both spent the call is refused (`block fuel budget exhausted`, `fuel_used` 0). The worst block is 110,000,000 fuel.
+- §6.3: if the host cannot allocate memory a frame is entitled to, the indexer stops; it never records −1 or a failed instantiation.
+
+Pinning and process:
+
+- `wasmi`, `wasmi_core`, `wasmi_ir`, `wasmi_collections` `=1.1.0` and `wasmparser` `=0.239.0` pinned. §6.2.1 (new) writes down the wasmi behaviours fuel depends on: fuel per IR instruction charged per basic block up front, copy fees, grow with too little fuel, stack limits.
+- §2.1 (new): governance. Every later rule change takes a future activation height announced in advance.
+- §5.1 / §16.1 wording (a truncated push does not decode; edict output `u32::MAX` burns); §5.1 `00 6a` outputs are ordinary outputs that can hold (and lose) a parcel; §16.5 warns about the `SIGHASH_SINGLE` bug; `reference/decoder.ts` saturates parcel amounts at 2^128 − 1 and has the new carrier rule.
+
+Vectors: `profile2.json` (constants; new cases for initial memory, locals, a host charge that does not fit, `sha256`, the storage byte cap, nested-call fee order, the floor pool), `host-abi/cases.json` (15 cases: a trap inside a host import, a negative pointer, nested fee order), `block-fuel.json` (`floor_pool_runs_dry`), `mainnet-receipts.json` (the four Proof prints re-run: 19,947 → **77,956**; the 23 `"rules": "0.4"` cases unchanged).
+
 ## 0.5.0 (draft, 2026-12-11)
 
 The rules drafted in 0.4.4 as "Profile 2" apply **from activation (block 6,466,500)**. Decided 2026-12-11 while Ðalkanes is early: two indexers (dogex, thedoginalsexplorer/indexers), a few dozen calls, and both replay from 6,466,500. There is no second rule set and no later activation height. §25 is now a short "Changes from 0.4" table; the rules themselves are in the main sections:

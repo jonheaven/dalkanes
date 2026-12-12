@@ -1,5 +1,5 @@
 /**
- * Dalkanes reference encoder and decoder for `0xD1` messages (spec v0.4, sections 5 and 16).
+ * Dalkanes reference encoder and decoder for `0xD1` messages (spec v0.5.1, sections 5 and 16).
  *
  * Dependency-free TypeScript that runs in browsers and Node 18+.
  * Ported from the Wow wallet, dogexplorer and dogex (`src/alkanes/wire.rs`, `parcel.rs`).
@@ -199,10 +199,12 @@ export function attachedValue(outputs: Array<{ value: bigint; script: Uint8Array
 /* --------------------------------------------------- One message per transaction */
 
 /**
- * Section 5.1: an `OP_RETURN` output whose first data push is the single byte `D1` or begins
- * with `D1`. A first push that runs past the end of the script still counts. `OP_PUSHDATA1` and
- * `OP_PUSHDATA2` push the length they declare, so a declared length of 0 is an empty first push
- * and never a `0xD1` output (`6a 4c 00 d1`).
+ * Section 5.1 (0.5.1): an `OP_RETURN` output whose first data push is exactly the single byte
+ * `D1` (declared length 1), or has a declared length of 2 or more and begins `D1 01` or `D1 02`
+ * in the bytes actually present. A first push that runs past the end of the script counts only
+ * when those two bytes are present. `OP_PUSHDATA1` and `OP_PUSHDATA2` push the length they
+ * declare, so a declared length of 0 is an empty first push and never a `0xD1` output
+ * (`6a 4c 00 d1`). A memo whose first push begins `D1` and another byte is not a `0xD1` output.
  */
 export function isD1Carrier(script: Uint8Array): boolean {
   if (script[0] !== 0x6a || script.length < 2) return false;
@@ -219,7 +221,10 @@ export function isD1Carrier(script: Uint8Array): boolean {
     at = 4;
     declared = script[2]! | (script[3]! << 8);
   } else return false;
-  return declared >= 1 && script[at] === MAGIC;
+  if (script[at] !== MAGIC) return false;
+  if (declared === 1) return true;
+  const v = script[at + 1];
+  return declared >= 2 && (v === 0x01 || v === 0x02);
 }
 
 export type Message =
@@ -367,10 +372,18 @@ export interface Route {
   burned: Array<[string, bigint]>;
 }
 
+/** Section 16: per-token amounts add, saturating at 2^128 − 1, as the indexers do. */
 function addTo(list: Array<[string, bigint]>, id: string, amt: bigint): void {
   const slot = list.find((x) => x[0] === id);
-  if (slot) slot[1] += amt;
-  else list.push([id, amt]);
+  if (slot) slot[1] = slot[1] + amt > U128_MAX ? U128_MAX : slot[1] + amt;
+  else list.push([id, amt > U128_MAX ? U128_MAX : amt]);
+}
+
+/** One output's amount of one token: merged and saturating, like the indexers' output parcels. */
+function addOut(r: Route, output: number, id: string, amt: bigint): void {
+  const slot = r.toOutput.find((x) => x[0] === output && x[1] === id);
+  if (slot) slot[2] = slot[2] + amt > U128_MAX ? U128_MAX : slot[2] + amt;
+  else r.toOutput.push([output, id, amt > U128_MAX ? U128_MAX : amt]);
 }
 
 /**
@@ -387,7 +400,7 @@ export function routeParcels(inputs: Array<[string, bigint]>, routing: Routing, 
   const place = (output: number, id: string, amt: bigint) => {
     if (amt === 0n) return;
     if (output === OUTPUT_DEPOSIT) addTo(r.deposits, id, amt);
-    else if (holds(output)) r.toOutput.push([output, id, amt]);
+    else if (holds(output)) addOut(r, output, id, amt);
     else addTo(r.burned, id, amt);
   };
   if (routing.kind === 'burn') {
@@ -397,7 +410,7 @@ export function routeParcels(inputs: Array<[string, bigint]>, routing: Routing, 
   if (routing.kind === 'default') {
     const first = canHold.findIndex((h) => h);
     for (const [id, amt] of left) {
-      if (first >= 0) r.toOutput.push([first, id, amt]);
+      if (first >= 0) addOut(r, first, id, amt);
       else addTo(r.burned, id, amt);
     }
     return r;

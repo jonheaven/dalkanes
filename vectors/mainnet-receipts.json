@@ -1,8 +1,8 @@
 {
  "protocol": "dalkanes",
- "spec_version": "0.5.0",
+ "spec_version": "0.5.1",
  "source": "mainnet, blocks 6,466,500 to 6,475,565. Cases through block 6,475,327: every call with a receipt, as dogex (/api/alkanes/calls) and an independent indexer (thedoginalsexplorer/indexers, /v1/dalkanes/tx) both recorded it on 2026-11-27. Cases from block 6,475,408 on: every later call the independent indexer listed at /v1/dalkanes/activity on 2026-11-27 at 23:12 UTC, with its receipt from /v1/dalkanes/tx. Each of those has a `checked` field saying what else confirmed it. dogex was offline when they were added, so only the four Proof prints were also re-run in the dogex runtime.",
- "notes": "ok, fuel_used and return_hex are consensus fields (§9) and the two indexers agree on every one. error is the status the canonical builds use (§13), or the indexer's own landing-check error (§16.3). value is the koinu burned on the carrier; sender_address is the verified sender (§6.5); parcels_out is what a successful call placed on outputs (§16). Covers the first Howl claim (its sender hash contains 0xab, see sender.json), claims with and without a burn (Howl, Ash, Ember; Kibble, Quiet, Vigil), a call that failed the landing check, a repeat claim (status 5), and two blocks with two claims of one build (the first wins, the second answers status 7). Later cases add four Proof prints (§20.1: `born` is the pull's own block:tx), two pulls refused before execution because the block already pulled (fuel_used 0), and further Howl, Ash, Quiet, Ember and Kibble claims. Height, transaction index, the sender (input 0's address) and the koinu on the 0xD1 output were checked against Blockchair for every later case. RULES (0.5.0): every case has `rules`. \"0.5\": the figures were produced under the 0.5 rules by re-running the call in dogex (the four Proof prints). \"0.4\": ok, error, return_hex and parcels_out are as recorded under 0.4, and fuel_used is the 0.4 figure: 0.5 adds the code fee (1 per code byte, §6.2) and per-byte return_data/log fees, so the 0.5 figure is higher. These cases need chain state to re-run and are pending the replay of both indexers from 6,466,500. The cellpack's requested fuel was not recorded; a call that asked for less than its 0.5 cost would now trap out of fuel, so ok is also unconfirmed for \"0.4\" cases.",
+ "notes": "ok, fuel_used and return_hex are consensus fields (§9) and the two indexers agree on every one. error is the status the canonical builds use (§13), or the indexer's own landing-check error (§16.3). value is the koinu burned on the carrier; sender_address is the verified sender (§6.5); parcels_out is what a successful call placed on outputs (§16). Covers the first Howl claim (its sender hash contains 0xab, see sender.json), claims with and without a burn (Howl, Ash, Ember; Kibble, Quiet, Vigil), a call that failed the landing check, a repeat claim (status 5), and two blocks with two claims of one build (the first wins, the second answers status 7). Later cases add four Proof prints (§20.1: `born` is the pull's own block:tx), two pulls refused before execution because the block already pulled (fuel_used 0), and further Howl, Ash, Quiet, Ember and Kibble claims. Height, transaction index, the sender (input 0's address) and the koinu on the 0xD1 output were checked against Blockchair for every later case. RULES (0.5.1): every case has `rules`. \"0.5\": the figures were produced under the 0.5.1 rules by re-running the call in dogex (the four Proof prints). \"0.4\": ok, error, return_hex and parcels_out are as recorded under 0.4, and fuel_used is the 0.4 figure: 0.5.1 adds the code fee (8 per code byte, §6.2), the per-byte return_data/log/sha256 fees and the initial memory fee, and drops lazy translation fuel, so the 0.5.1 figure is higher. These cases need chain state to re-run and are pending the replay of both indexers from 6,466,500. The cellpack's requested fuel was not recorded; a call that asked for less than its 0.5.1 cost would now trap out of fuel, so ok is also unconfirmed for \"0.4\" cases.",
  "proof_program": {
   "id": "6475242:19",
   "deploy_txid": "7cc92db17f7b79c82ec36a821b44ea31062158f4eb30e87d3e6bf44035a63997",
@@ -530,7 +530,7 @@
    "sender_address": "DKWnKff7cfqhRuwEMpwKuSr2nE5ZdBcD1U",
    "expect": {
     "ok": true,
-    "fuel_used": 19947,
+    "fuel_used": 77956,
     "return_hex": "",
     "error": null,
     "born": "6475472:30"
@@ -545,7 +545,8 @@
    "checked": "thedoginalsexplorer receipt; chain fields on Blockchair; ok, fuel_used, return_hex and parcels_out re-run in the dogex runtime (dogex test the_mainnet_prints_rerun_to_their_receipts)",
    "rules": "0.5",
    "fuel_used_0_4": 11219,
-   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5 rules, with a 200,000 grant (the cellpack fuel was not recorded): 11,219 + the 8,728-byte code fee"
+   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5.1 rules, with a 200,000 grant (the cellpack fuel was not recorded): 0.4's 11,219, plus the 69,824 code fee (8 x 8,728 bytes), less 3,087 of lazy translation fuel that eager compilation does not charge",
+   "fuel_used_0_5_0": 19947
   },
   {
    "txid": "03916f66bc61ffcaefee6232875374277a4f95face95e37d81babb5c022b1e2e",
@@ -587,7 +588,7 @@
    "sender_address": "DFgGCRVEWQKxk72k6jmvHRMa3Wym1CR79e",
    "expect": {
     "ok": true,
-    "fuel_used": 19947,
+    "fuel_used": 77956,
     "return_hex": "",
     "error": null,
     "born": "6475541:30"
@@ -602,7 +603,8 @@
    "checked": "thedoginalsexplorer receipt; chain fields on Blockchair; ok, fuel_used, return_hex and parcels_out re-run in the dogex runtime (dogex test the_mainnet_prints_rerun_to_their_receipts)",
    "rules": "0.5",
    "fuel_used_0_4": 11219,
-   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5 rules, with a 200,000 grant (the cellpack fuel was not recorded): 11,219 + the 8,728-byte code fee"
+   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5.1 rules, with a 200,000 grant (the cellpack fuel was not recorded): 0.4's 11,219, plus the 69,824 code fee (8 x 8,728 bytes), less 3,087 of lazy translation fuel that eager compilation does not charge",
+   "fuel_used_0_5_0": 19947
   },
   {
    "txid": "b91620230f28330b49a44c2b545b7a04eda67a1b47034127ef0bded05c558fa1",
@@ -638,7 +640,7 @@
    "sender_address": "DCMjKZjzKmrfCs1pS4mvDT2VjKXQXKoQVC",
    "expect": {
     "ok": true,
-    "fuel_used": 19947,
+    "fuel_used": 77956,
     "return_hex": "",
     "error": null,
     "born": "6475544:34"
@@ -653,7 +655,8 @@
    "checked": "thedoginalsexplorer receipt; chain fields on Blockchair; ok, fuel_used, return_hex and parcels_out re-run in the dogex runtime (dogex test the_mainnet_prints_rerun_to_their_receipts)",
    "rules": "0.5",
    "fuel_used_0_4": 11219,
-   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5 rules, with a 200,000 grant (the cellpack fuel was not recorded): 11,219 + the 8,728-byte code fee"
+   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5.1 rules, with a 200,000 grant (the cellpack fuel was not recorded): 0.4's 11,219, plus the 69,824 code fee (8 x 8,728 bytes), less 3,087 of lazy translation fuel that eager compilation does not charge",
+   "fuel_used_0_5_0": 19947
   },
   {
    "txid": "cfd06c83925866e5db5a7e9527cebe1a4fcc2b94482b227f293950ec71ac4844",
@@ -668,7 +671,7 @@
    "sender_address": "DEXKkt6KVzowBHa2TQkkrh1wZ2EJvhwz2V",
    "expect": {
     "ok": true,
-    "fuel_used": 19947,
+    "fuel_used": 77956,
     "return_hex": "",
     "error": null,
     "born": "6475565:27"
@@ -683,7 +686,8 @@
    "checked": "thedoginalsexplorer receipt; chain fields on Blockchair; ok, fuel_used, return_hex and parcels_out re-run in the dogex runtime (dogex test the_mainnet_prints_rerun_to_their_receipts)",
    "rules": "0.5",
    "fuel_used_0_4": 11219,
-   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5 rules, with a 200,000 grant (the cellpack fuel was not recorded): 11,219 + the 8,728-byte code fee"
+   "rerun": "dogex alkanes::proof::mainnet_pulls under the 0.5.1 rules, with a 200,000 grant (the cellpack fuel was not recorded): 0.4's 11,219, plus the 69,824 code fee (8 x 8,728 bytes), less 3,087 of lazy translation fuel that eager compilation does not charge",
+   "fuel_used_0_5_0": 19947
   },
   {
    "txid": "4ceb1058302d4494389966af9059a9daac220b2f552c71aab6b6ad7d46b730ad",
